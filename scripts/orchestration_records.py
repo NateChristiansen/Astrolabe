@@ -646,7 +646,9 @@ def measure(timeline, bodies, sessions, since, until):
                                                    for t in d['owner'])
             review_spans.append({'hours': hours(close['time'] - opened), 'kind': wait_kind('review', here['wait']),
                                  'closed_to': close['status'], 'owner_message_hour_before': asked,
-                                 'owner_message_hour_before_middle': control})
+                                 'owner_message_hour_before_middle': control,
+                                 'opened': iso(opened), 'closed': iso(close['time']),
+                                 'closed_by': close['session'], 'dispatchers': dispatchers})
         batch = batch_of.get(number)
         group = group_of(inits, bool(mine or batch))
         if not inits and batch:
@@ -702,6 +704,10 @@ def measure(timeline, bodies, sessions, since, until):
                 'dispatcher_seen': seen_dispatcher, 'busy': busy,
                 'first_read_min': minutes(first - moment) if first else None,
                 'note_read_min': minutes(note - moment) if note else None,
+                'read_at': iso(first), 'read_via': None if first is None else
+                ('notice' if first == best else 'tool call'), 'saved_by': save['session'],
+                'worker': '+'.join(sorted({s['provider'] for s in mine})) or 'unknown',
+                'dispatchers': dispatchers,
                 'live_workers': live_at(moment), 'open_efforts': open_at(moment)})
         rows.append({
             'effort': number, 'group': group, 'shape': shape,
