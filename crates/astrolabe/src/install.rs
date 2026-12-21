@@ -306,6 +306,17 @@ fn prune(directory: &Path, keep: &Path) -> usize {
 
 /// Only files owned by this installer are replaced; anything else is left for the user to
 /// move aside.
+/// What to do after installing: a published build registers its own plugin with
+/// `update --app`, while a local build pairs with the checkout's `./plugin`, which
+/// `update` would replace with the published release.
+fn next_step(published: bool) -> &'static str {
+    if published {
+        "run `astrolabe update --app claude` or `--app codex` to install or refresh the matching plugin"
+    } else {
+        "refresh this checkout's local plugin (`./plugin`) in your agent app"
+    }
+}
+
 pub fn install(source: &Path, directory: &Path) -> Result<String, String> {
     fs::create_dir_all(directory).map_err(|e| e.to_string())?;
     let directory = fs::canonicalize(directory).map_err(|e| e.to_string())?;
@@ -399,14 +410,15 @@ pub fn install(source: &Path, directory: &Path) -> Result<String, String> {
                 n => format!("\nRemoved {n} older backup folders."),
             };
             Ok(format!(
-                "Installed Astrolabe {VERSION} in {}.\nPrevious files: {}{}{pruned}{kept}\nNext: run `astrolabe update --app claude` or `--app codex` to install or refresh the matching plugin, review its hooks, and start a fresh session. Notes and app settings were not changed.",
+                "Installed Astrolabe {VERSION} in {}.\nPrevious files: {}{}{pruned}{kept}\nNext: {next}, review its hooks, and start a fresh session. Notes and app settings were not changed.",
                 directory.display(),
                 backup.display(),
                 if retire {
                     format!("\nRetired the old {} copy into that folder.", retired())
                 } else {
                     String::new()
-                }
+                },
+                next = next_step(COMMIT.is_some()),
             ))
         }
         Err((why, recovered)) => {
@@ -466,6 +478,13 @@ fn replace(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_published_build_is_told_to_register_the_hosted_plugin() {
+        assert!(next_step(true).contains("update --app claude"));
+        assert!(!next_step(false).contains("update"));
+        assert!(next_step(false).contains("./plugin"));
+    }
 
     #[test]
     fn a_failure_after_replacing_binaries_restores_every_original() {
