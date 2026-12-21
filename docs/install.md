@@ -18,7 +18,7 @@ Releases target Apple silicon and Intel Macs, x64 Windows, and x64 Linux with gl
 ### macOS / Linux
 
 ```sh
-curl --fail --location --output install.sh https://github.com/NateChristiansen/Astrolabe/releases/download/v0.7.0/install.sh
+curl --fail --location --output install.sh https://github.com/NateChristiansen/Astrolabe/releases/latest/download/install.sh
 sh install.sh
 "$HOME/.local/bin/astrolabe" --version
 ```
@@ -26,40 +26,54 @@ sh install.sh
 ### Windows (PowerShell)
 
 ```powershell
-Invoke-WebRequest https://github.com/NateChristiansen/Astrolabe/releases/download/v0.7.0/install.ps1 -OutFile install.ps1
+Invoke-WebRequest https://github.com/NateChristiansen/Astrolabe/releases/latest/download/install.ps1 -OutFile install.ps1
 & .\install.ps1
 & "$env:USERPROFILE/.local/bin/astrolabe.exe" --version
 ```
 
-You can read the downloaded script before running it. It selects your system's archive, verifies its SHA-256 checksum before unpacking, and installs `astrolabe` in your user-local bin folder. It does not change PATH, your notes, or your agent app's settings.
+These links always fetch the newest release, so the commands stay the same from one release to the next. You can read the downloaded script before running it. It selects your system's archive, verifies its SHA-256 checksum before unpacking, and installs `astrolabe` in your user-local bin folder. It does not change PATH, your notes, or your agent app's settings.
 
 If a file it doesn't recognise is already there, the installer refuses it; see [troubleshooting](troubleshooting.md#the-installer-refuses-an-existing-file). A failed download or unsupported system leaves your existing installation in place.
 
 ## 2. Install the plugin in your agent app
 
-Choose the app you use, or install in both. These commands let the app fetch the plugin from the hosted marketplace; you don't clone the source yourself. The marketplace is pinned to the same release as the program.
+Choose the app you use, or install in both. The program you just installed registers the plugin's hosted marketplace in that app at its own release and installs the plugin, so the two always match; you don't clone the source or name a release yourself.
 
 ### Claude Code
 
+macOS / Linux:
+
 ```sh
-claude plugin marketplace add https://github.com/NateChristiansen/Astrolabe.git#v0.7.0
-claude plugin install astrolabe@astrolabe
+"$HOME/.local/bin/astrolabe" update --app claude
+```
+
+Windows:
+
+```powershell
+& "$env:USERPROFILE/.local/bin/astrolabe.exe" update --app claude
 ```
 
 This installs at user scope. See the [Claude Code plugin guide](https://code.claude.com/docs/en/discover-plugins) for app-specific installation options.
 
 ### Codex
 
+macOS / Linux:
+
 ```sh
-codex plugin marketplace add https://github.com/NateChristiansen/Astrolabe.git --ref v0.7.0
-codex plugin add astrolabe@astrolabe
+"$HOME/.local/bin/astrolabe" update --app codex
+```
+
+Windows:
+
+```powershell
+& "$env:USERPROFILE/.local/bin/astrolabe.exe" update --app codex
 ```
 
 Review and trust Astrolabe's six hooks. In the CLI, open `/hooks`; in the desktop app, use **Review hooks** in the composer or **Settings → Hooks**. Installing the plugin alone does not trust its hooks. See the [Codex hook guide](https://learn.chatgpt.com/docs/hooks#plugin-bundled-hooks).
 
 After registering your notes in step 3, use the optional [Codex permission setup](codex.md#set-up-once) so sessions can write handoffs and request authorized Git operations.
 
-Already registered an Astrolabe marketplace from a local folder or older release? Follow [updating](#update-astrolabe) to replace that source first.
+The app's command (`claude` or `codex`) has to run in the same terminal. Add `--dry-run` to see the app commands first. An Astrolabe marketplace already registered from a local folder or older release is replaced with the hosted one at this release; see [updating](#update-astrolabe).
 
 ## 3. Set up your notes
 
@@ -178,11 +192,11 @@ On Windows:
 & "$env:USERPROFILE/.local/bin/astrolabe.exe" update
 ```
 
-It keeps you on your channel: **release** if your plugin is registered at a release tag, **nightly** if it follows `main`. Add `--channel nightly` or `--channel release` to switch, or `--dry-run` to see the plan first. The nightly is a prerelease rebuilt on every push to `main`. It isn't reviewed like a release. The command refreshes the plugin in Claude Code and Codex when their commands are on PATH, and skips an app it can't find. On the same nightly tag it still reinstalls a plugin whose files changed, such as a new hook, without removing the marketplace. When the plugin has to move to another tag, it checks the tag can be fetched before removing the old registration, and if a step still fails it puts the old registration back or prints the commands to run. Then restart your app and repeat the [session check](#5-start-your-first-session). The [command reference](commands.md#update) has the details.
+It keeps you on your channel: **release** if your plugin is registered at a release tag, **nightly** if it follows `main`. Add `--channel nightly` or `--channel release` to switch, or `--dry-run` to see the plan first. The nightly is a prerelease rebuilt on every push to `main`. It isn't reviewed like a release. The command refreshes the plugin in Claude Code and Codex when their commands are on PATH, and skips an app it can't find or that has no Astrolabe plugin (`--app` adds one). On the same nightly tag it still reinstalls a plugin whose files changed, such as a new hook, without removing the marketplace. When the plugin has to move to another tag, it checks the tag can be fetched before removing the old registration, and if a step still fails it puts the old registration back or prints the commands to run. Then restart your app and repeat the [session check](#5-start-your-first-session). The [command reference](commands.md#update) has the details.
 
 To update by hand instead:
 
-1. Download the new release's installer as in [step 1](#1-download-and-install-the-program) and run it. Use the same release tag for both downloads and the marketplace. Each successful update keeps the previous program files in the backup folder printed by the installer, and removes the backup folders of earlier updates.
+1. Download the new release's installer as in [step 1](#1-download-and-install-the-program) and run it. To pick a release other than the newest, replace `latest/download` in the link with `download/v<version>`, and use the same tag for the marketplace below. Each successful update keeps the previous program files in the backup folder printed by the installer, and removes the backup folders of earlier updates.
 2. Remove the old plugin and marketplace registration in each app you use:
 
    ```sh
@@ -196,14 +210,14 @@ To update by hand instead:
 
    In Claude Code, uninstalling first with `--keep-data` keeps the plugin's saved data, which removing the marketplace would otherwise delete, and `--scope user` leaves a project's own declaration alone. Codex keeps the plugin's entry and replaces its installed copy when you add it again.
 
-3. Repeat [step 2](#2-install-the-plugin-in-your-agent-app) using the new release tag. This also moves an existing local marketplace to the hosted source. Removing the old registration does not erase your notes.
+3. Add the marketplace at the new release tag and install the plugin: `claude plugin marketplace add https://github.com/NateChristiansen/Astrolabe.git#v<version>` then `claude plugin install astrolabe@astrolabe`, or `codex plugin marketplace add https://github.com/NateChristiansen/Astrolabe.git --ref v<version>` then `codex plugin add astrolabe@astrolabe`. This also moves an existing local marketplace to the hosted source. Removing the old registration does not erase your notes.
 4. Review and trust any changed hooks, restart your app, and repeat the [session check](#5-start-your-first-session).
 
-Marketplace refresh alone does not update the program, and on the nightly it doesn't update the installed plugin either: each app keeps that copy by the plugin's version, which stays the same across nightlies. Reinstall the plugin after the refresh, as `astrolabe update` does: in Codex add it again, and in Claude Code uninstall it with `--keep-data` and install it. A pinned marketplace also stays on its selected release until you change the registration. Astrolabe's installers do not enable background updates.
+Marketplace refresh alone does not update the program, and on the nightly it doesn't update the installed plugin either: each app keeps that copy by the plugin's version, which stays the same across nightlies. Reinstall the plugin after the refresh, as `astrolabe update` does: in Codex add it again, and in Claude Code uninstall it with `--keep-data` and install it. A pinned marketplace also stays on its selected release until you change the registration. Astrolabe's installers do not enable background updates. A published program checks for a newer build at most once a day when you run one of its commands in your own terminal, and asks before updating; it never updates by itself. See [update offers](commands.md#update-offers).
 
 If Windows reports a file in use, close the named Astrolabe sessions and stop its board process in Task Manager, then retry. The installer does not kill processes. See [troubleshooting](troubleshooting.md) for conflicting or interrupted installations.
 
-To roll back, run the previous release's installer and register that release's marketplace again. Keep the printed backup folder until the new session check passes; it is the only one kept, and the next successful update replaces it. [Recovery instructions](releases.md#recover-an-interrupted-installation) explain how to restore those original files.
+To roll back, run the previous release's installer (its `download/v<version>` link) and register that release's marketplace again as in step 3 above. Keep the printed backup folder until the new session check passes; it is the only one kept, and the next successful update replaces it. [Recovery instructions](releases.md#recover-an-interrupted-installation) explain how to restore those original files.
 
 ## Build from source
 
@@ -218,7 +232,7 @@ cargo build --release --locked -p astrolabe
 
 On Windows, the last command is `& .\target\release\astrolabe.exe install`.
 
-Register `./plugin` instead of the hosted URL in step 2. Keep this checkout because your local marketplace refers to it. For later source updates, rebuild and run `install` again, then refresh the app's local plugin. If a published release or nightly is installed, `install` refuses a local build, since a stale `target` folder would quietly put an older program in its place; rebuild first, then pass `--force`. Don't use a published plugin with an unrelated development build.
+In step 2, register `./plugin` with each app's own commands instead (`claude plugin marketplace add ./plugin` then `claude plugin install astrolabe@astrolabe`, or `codex plugin marketplace add ./plugin` then `codex plugin add astrolabe@astrolabe`). Keep this checkout because your local marketplace refers to it. For later source updates, rebuild and run `install` again, then refresh the app's local plugin. If a published release or nightly is installed, `install` refuses a local build, since a stale `target` folder would quietly put an older program in its place; rebuild first, then pass `--force`. Don't use a published plugin with an unrelated development build.
 
 ## Turn off or remove Astrolabe
 

@@ -399,7 +399,7 @@ pub fn install(source: &Path, directory: &Path) -> Result<String, String> {
                 n => format!("\nRemoved {n} older backup folders."),
             };
             Ok(format!(
-                "Installed Astrolabe {VERSION} in {}.\nPrevious files: {}{}{pruned}{kept}\nNext: install or refresh the matching plugin, review its hooks, and start a fresh session. Notes and app settings were not changed.",
+                "Installed Astrolabe {VERSION} in {}.\nPrevious files: {}{}{pruned}{kept}\nNext: run `astrolabe update --app claude` or `--app codex` to install or refresh the matching plugin, review its hooks, and start a fresh session. Notes and app settings were not changed.",
                 directory.display(),
                 backup.display(),
                 if retire {

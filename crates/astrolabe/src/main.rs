@@ -1,15 +1,16 @@
 use std::path::PathBuf;
 
-const USAGE: &str = "Usage: astrolabe <--version|install [--dir <folder>] [--force]|update [--channel release|nightly] [--dry-run] [--force]|setup codex [--apply] [--check] [--reviewer user|auto_review] [--config <file>]|codex-hooks [--codex-home <folder>]|repo add <name> [<checkout>]|hook <event> --if-active|on|off|status|activate <--effort <n> [--worker --model <model> --reasoning <effort>]|--initiative <slug or title>|--full|--status|--off>|allow --once \"<exact command>\" --said \"<the owner's words>\"|effort <new|save|read> …|initiative new …|journal \"<sentence>\"|lesson close lessons/<name>.md --as \"<disposition>\"|efforts [--repo <name>] [--all]|home [--open] [--serve [--port <n>]|--preview [--port <n>]] [--theme auto|light|dark] [--palette iris|ember|slate|moss|graphite]|notes <init <folder>|sync|status>>";
+const USAGE: &str = "Usage: astrolabe <--version|install [--dir <folder>] [--force]|update [--app claude|codex]... [--channel release|nightly] [--dry-run] [--force]|setup codex [--apply] [--check] [--reviewer user|auto_review] [--config <file>]|codex-hooks [--codex-home <folder>]|repo add <name> [<checkout>]|hook <event> --if-active|on|off|status|activate <--effort <n> [--worker --model <model> --reasoning <effort>]|--initiative <slug or title>|--full|--status|--off>|allow --once \"<exact command>\" --said \"<the owner's words>\"|effort <new|save|read> …|initiative new …|journal \"<sentence>\"|lesson close lessons/<name>.md --as \"<disposition>\"|efforts [--repo <name>] [--all]|home [--open] [--serve [--port <n>]|--preview [--port <n>]] [--theme auto|light|dark] [--palette iris|ember|slate|moss|graphite]|notes <init <folder>|sync|status>>";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    match args
-        .iter()
-        .map(String::as_str)
-        .collect::<Vec<_>>()
-        .as_slice()
-    {
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    // A person at their own terminal may be offered a newer build first; if they take it,
+    // the updated program has already run this command.
+    if let Some(code) = astrolabe::update::offer_before_command(&words) {
+        std::process::exit(code);
+    }
+    match words.as_slice() {
         ["--version"] => println!("{}", astrolabe::update::version_line()),
         ["update", rest @ ..] => match astrolabe::update::command(rest) {
             Ok(text) => println!("{text}"),

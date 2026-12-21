@@ -51,13 +51,13 @@ impl Notes {
 }
 
 #[cfg(unix)]
-fn detach(cmd: &mut Command) {
+pub(crate) fn detach(cmd: &mut Command) {
     use std::os::unix::process::CommandExt;
     cmd.process_group(0);
 }
 
 #[cfg(windows)]
-fn detach(cmd: &mut Command) {
+pub(crate) fn detach(cmd: &mut Command) {
     use std::os::windows::process::CommandExt;
     // A hidden console rather than none: a process with no console makes Windows open a
     // visible one for every console program it starts, so each git call the board server

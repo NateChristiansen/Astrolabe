@@ -4,7 +4,7 @@ Releases contain prebuilt programs, platform-selecting installers, and the plugi
 
 ## Build the candidate
 
-1. Align the version in the workspace `Cargo.toml`, `Cargo.lock`, and plugin manifest. Keep installation examples on that release tag. Run `scripts/check` before committing.
+1. Align the version in the workspace `Cargo.toml`, `Cargo.lock`, and plugin manifest. Installation examples name no release, so they need no change. Run `scripts/check` before committing.
 2. Run **Prepare release** on the exact reviewed branch revision. On a branch it runs only by hand, so run it there to check a change to the workflow or packaging before it lands; on `main` it also runs when release-related files are pushed. It builds on Apple silicon and Intel macOS, x64 Windows, and x64 Linux, running `scripts/check` first on each unless CI already passed on that commit on all three systems, then exercises each native installer through a temporary HTTP mirror. Rust commands are blocked during installer tests. These tests use disposable notes and install folders, not the runner's real app configuration.
 3. Download `astrolabe-release-for-review` from the successful run. Check its `release-files.json` inventory and `SHA256SUMS`. All four archives must be present; a locally generated single-target preview is not a complete release.
 
@@ -40,11 +40,11 @@ The wrappers preserve cargo-dist's license header. They require hash verificatio
 3. Test the hosted marketplace from the candidate tag in each supported app, including migration from a local marketplace, removal and re-registration at a new tag, hook review, and a fresh session's guard proof. Manifest validation alone does not establish host support. Use disposable app profiles or explicitly approved machines.
 4. Review the installer, archive hashes, versioned catalogs, release notes, and rollback steps. Obtain authorization to push the candidate and run remote CI when needed; obtain authorization to publish the final release. A local preview does not authorize either action.
 
-Publication is manual after review: create the version tag on the tested revision, publish a release for that tag, and upload exactly the files in `release-files.json`. Check that all documented asset URLs work before directing users to them. Avoid publishing a tag that points at an untested revision or rebuilding different bytes after review. No package-manager or public-directory submission is part of this workflow.
+Publication is manual after review: create the version tag on the tested revision, publish a release for that tag, and upload exactly the files in `release-files.json`. Mark it the latest release only once every file is uploaded: the install guide downloads from `releases/latest/download/`, and the program registers the plugin at its own tag, so marking it latest publishes it to everyone who installs. Check that all documented asset URLs work, including the `latest` links, afterwards. Avoid publishing a tag that points at an untested revision or rebuilding different bytes after review. No package-manager or public-directory submission is part of this workflow.
 
 ## Updates and rollback
 
-The program and plugin share a version, but the installer does not modify app configuration. Users update the program, replace the marketplace registration with the new tag, install the matching plugin, review changed hooks, and start a fresh session.
+The program and plugin share a version, but the installer does not modify app configuration. `astrolabe update` does that part: on a fresh install, `update --app <app>` registers the hosted marketplace at the program's own tag and installs the plugin. Users then review changed hooks and start a fresh session. A published program also offers a newer build at most once a day in a person's terminal; see [update offers](commands.md#update-offers).
 
 The install receipt records a format version, release version, and binary hash. Future updates refuse a managed executable whose bytes no longer match. An unreceipted `astrolabe`, symlinks and unrelated files are refused. An `astrolabe-trial` copy that matches the receipt is moved into the backup; any other file by that name is left in place. A successful update retains old files in the printed `.astrolabe-backup-*` folder and removes the installer's older backup folders, so one rollback copy stays. Nothing is removed while `.astrolabe-install-pending` exists, because that marker names a backup to recover from. Notes and the machine state remain outside this transaction.
 
@@ -68,7 +68,9 @@ Ordinary replacement failures attempt this rollback automatically. If rollback i
 
 ## Marketplace distribution
 
-The repository root contains catalogs for hosted installation; `plugin/` retains the local catalogs for developers. Both point to the same plugin. Use a version tag in the marketplace URL so the app installs the plugin matching the executable.
+The repository root contains catalogs for hosted installation; `plugin/` retains the local catalogs for developers. Both point to the same plugin. A marketplace registered at a version tag installs the plugin matching the executable, so the program registers it at its own tag rather than the guide naming one.
+
+Decided 2026-12-20: the install guide names no release. Its downloads use GitHub's `releases/latest` links, and the plugin is registered by `astrolabe update --app <app>` at the installed program's tag. This was chosen over a marketplace line with no ref, because that follows `main`, which is the nightly channel, and would pair a release program with a nightly plugin. A guide that named a tag went stale at every release.
 
 The [OpenAI packaging guide](https://developers.openai.com/plugins/build/plugins) supports custom marketplaces and manually installed desktop lifecycle hooks, but excludes lifecycle hooks from its public directory. Astrolabe therefore uses the custom marketplace route.
 

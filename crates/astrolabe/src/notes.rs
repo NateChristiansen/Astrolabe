@@ -165,7 +165,7 @@ pub mod handoffs;
 mod journal;
 pub mod merge;
 mod process;
-pub(crate) use process::keep_stdio_here;
+pub(crate) use process::{detach, keep_stdio_here};
 mod storage;
 mod sync;
 pub use facts::RepoFacts;

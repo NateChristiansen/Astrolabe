@@ -5,6 +5,9 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod offer;
+pub use offer::before as offer_before_command;
+
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Set by CI: the commit a build came from, and `nightly` for a build of main.
 const COMMIT: Option<&str> = option_env!("ASTROLABE_COMMIT");
@@ -419,26 +422,33 @@ fn read_json(path: &Path) -> Result<serde_json::Value, String> {
 /// One file over HTTPS with the tool each system already has, the same one the install
 /// guide uses.
 fn download(url: &str, to: &Path) -> Result<(), String> {
+    download_within(url, to, None)
+}
+
+/// `download`, given up after `seconds` when there's a limit.
+fn download_within(url: &str, to: &Path, seconds: Option<u64>) -> Result<(), String> {
     let out = if cfg!(windows) {
         let quote = |s: &str| format!("'{}'", s.replace('\'', "''"));
+        let limit = seconds.map_or(String::new(), |s| format!(" -TimeoutSec {s}"));
         Command::new("powershell")
             .args([
                 "-NoProfile",
                 "-NonInteractive",
                 "-Command",
                 &format!(
-                    "$ProgressPreference='SilentlyContinue'; try {{ Invoke-WebRequest -UseBasicParsing -Uri {} -OutFile {} }} catch {{ [Console]::Error.WriteLine($_.Exception.Message); exit 1 }}",
+                    "$ProgressPreference='SilentlyContinue'; try {{ Invoke-WebRequest -UseBasicParsing{limit} -Uri {} -OutFile {} }} catch {{ [Console]::Error.WriteLine($_.Exception.Message); exit 1 }}",
                     quote(url),
                     quote(&to.to_string_lossy())
                 ),
             ])
             .output()
     } else {
-        Command::new("curl")
-            .args(["--fail", "--silent", "--show-error", "--location", "--output"])
-            .arg(to)
-            .arg(url)
-            .output()
+        let mut curl = Command::new("curl");
+        curl.args(["--fail", "--silent", "--show-error", "--location"]);
+        if let Some(seconds) = seconds {
+            curl.args(["--max-time", &seconds.to_string()]);
+        }
+        curl.arg("--output").arg(to).arg(url).output()
     }
     .map_err(|e| format!("couldn't start the download: {e}"))?;
     if out.status.success() {
@@ -561,30 +571,58 @@ fn update_program(running: &Path, default: Option<&Path>) -> Result<PathBuf, Str
     ))
 }
 
-pub fn command(args: &[&str]) -> Result<String, String> {
-    let mut chosen = None;
-    let mut dry_run = false;
-    let mut force = false;
+const USAGE: &str = "usage: astrolabe update [--app claude|codex]... [--channel release|nightly] [--dry-run] [--force]";
+
+/// What `astrolabe update` was asked for.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Options {
+    channel: Option<Channel>,
+    /// The apps named with `--app`; empty means every app whose command is on PATH.
+    apps: Vec<App>,
+    dry_run: bool,
+    force: bool,
+}
+
+fn options(args: &[&str]) -> Result<Options, String> {
+    let mut options = Options::default();
     let mut words = args.iter();
     while let Some(word) = words.next() {
         match *word {
             "--channel" => {
-                chosen = Some(match words.next().copied() {
+                options.channel = Some(match words.next().copied() {
                     Some("release") => Channel::Release,
                     Some("nightly") => Channel::Nightly,
                     _ => return Err("--channel takes release or nightly".into()),
                 })
             }
-            "--dry-run" => dry_run = true,
-            "--force" => force = true,
-            _ => {
-                return Err(
-                    "usage: astrolabe update [--channel release|nightly] [--dry-run] [--force]"
-                        .into(),
-                );
+            "--app" => {
+                let app = match words.next().copied() {
+                    Some("claude") => App::Claude,
+                    Some("codex") => App::Codex,
+                    _ => return Err("--app takes claude or codex".into()),
+                };
+                if !options.apps.contains(&app) {
+                    options.apps.push(app);
+                }
             }
+            "--dry-run" => options.dry_run = true,
+            "--force" => options.force = true,
+            _ => return Err(USAGE.into()),
         }
     }
+    Ok(options)
+}
+
+pub fn command(args: &[&str]) -> Result<String, String> {
+    if args == [offer::LOOKUP_FLAG] {
+        return offer::lookup();
+    }
+    let Options {
+        channel: chosen,
+        apps,
+        dry_run,
+        force,
+    } = options(args)?;
 
     let running = std::env::current_exe().map_err(|e| e.to_string())?;
     let default = crate::install::default_directory().ok();
@@ -606,8 +644,23 @@ pub fn command(args: &[&str]) -> Result<String, String> {
         };
     }
 
-    // Each app is found by its command; one that isn't there is skipped, not an error.
-    let seen: Vec<Seen> = App::ALL
+    // Each app is found by its command; one that isn't there is skipped, not an error,
+    // unless it was named with --app. An app left out by --app isn't looked at at all.
+    let named = !apps.is_empty();
+    let apps = if named { apps } else { App::ALL.to_vec() };
+    if let Some(app) = apps
+        .iter()
+        .find(|app| named && on_path(app.cli()).is_none())
+    {
+        return Err(format!(
+            "`{}` isn't on PATH, so the {} plugin can't be installed. Install {} and check that `{}` runs in this terminal, then try again.",
+            app.cli(),
+            app.label(),
+            app.label(),
+            app.cli()
+        ));
+    }
+    let seen: Vec<Seen> = apps
         .iter()
         .map(|&app| {
             let cli = on_path(app.cli());
@@ -623,6 +676,7 @@ pub fn command(args: &[&str]) -> Result<String, String> {
                 follows,
                 source: source.flatten(),
                 unreadable,
+                adds: named,
             }
         })
         .collect();
@@ -658,6 +712,9 @@ struct Seen {
     /// Why the app's own record of its marketplace couldn't be read, when it couldn't:
     /// its plugin is left alone, since nothing says what is there to put back.
     unreadable: Option<String>,
+    /// Whether an app with no Astrolabe marketplace gets one: only when `--app` named it,
+    /// so an update never adds the plugin to an app the person didn't choose.
+    adds: bool,
 }
 
 /// Said with recovery commands that start with removals whose outcome isn't known.
@@ -671,6 +728,8 @@ type Steps = Vec<(Vec<String>, bool)>;
 enum Plugin {
     /// Its command isn't on PATH.
     Missing,
+    /// It has no Astrolabe marketplace and wasn't named with `--app`.
+    Unregistered,
     /// It follows the target and its installed copy matches the marketplace's.
     Current,
     /// It follows the target, but the installed copy is behind the marketplace's.
@@ -736,6 +795,9 @@ fn run(
             if let Some(why) = &s.unreadable {
                 return (s.app, Some(cli), Plugin::Failed(why.clone()));
             }
+            if s.follows.is_none() && !s.adds {
+                return (s.app, Some(cli), Plugin::Unregistered);
+            }
             let follows = s
                 .follows
                 .as_ref()
@@ -766,7 +828,7 @@ fn run(
         .collect();
     let settled = plans
         .iter()
-        .all(|(_, _, p)| matches!(p, Plugin::Missing | Plugin::Current));
+        .all(|(_, _, p)| matches!(p, Plugin::Missing | Plugin::Unregistered | Plugin::Current));
     if !force && !dry_run && target.current && settled {
         report.push("Already up to date.".into());
         return Ok(report.join("\n"));
@@ -794,6 +856,13 @@ fn run(
         let (steps, done) = match plan {
             Plugin::Missing => {
                 report.push(format!("{label}: skipped, `{}` isn't on PATH.", app.cli()));
+                continue;
+            }
+            Plugin::Unregistered => {
+                report.push(format!(
+                    "{label}: skipped, it has no Astrolabe plugin; `astrolabe update --app {}` adds it.",
+                    app.cli()
+                ));
                 continue;
             }
             Plugin::Failed(why) => {
@@ -914,6 +983,34 @@ fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn update_takes_the_apps_it_should_touch() {
+        assert_eq!(options(&[]).unwrap(), Options::default());
+        let named = options(&[
+            "--app",
+            "codex",
+            "--dry-run",
+            "--app",
+            "claude",
+            "--app",
+            "codex",
+        ])
+        .unwrap();
+        assert_eq!(named.apps, vec![App::Codex, App::Claude]);
+        assert!(named.dry_run);
+        assert_eq!(
+            options(&["--channel", "release", "--app", "claude"]).unwrap(),
+            Options {
+                channel: Some(Channel::Release),
+                apps: vec![App::Claude],
+                ..Options::default()
+            }
+        );
+        for bad in [&["--app"][..], &["--app", "cursor"], &["--apps", "claude"]] {
+            assert!(options(bad).is_err(), "{bad:?}");
+        }
+    }
 
     #[test]
     fn a_version_tag_is_a_release_and_anything_else_follows_main() {
@@ -1156,6 +1253,7 @@ mod tests {
             follows: Some(Some(git_ref.into())),
             source: Some(format!("{REPO}.git")),
             unreadable: None,
+            adds: true,
         })
     }
 
@@ -1368,6 +1466,61 @@ mod tests {
     }
 
     #[test]
+    fn an_app_with_no_plugin_gets_one_only_when_named() {
+        let dir = Scratch::new("unregistered");
+        let source = plugin(&dir.0.join("source"), NEW_HOOKS);
+        let current = plugin(&dir.0.join("current"), NEW_HOOKS);
+        let copies = |_| Some((current.clone(), source.clone()));
+        let unregistered = |adds| {
+            [Seen {
+                app: App::Codex,
+                cli: Some(fake_cli(&dir.0)),
+                follows: None,
+                source: None,
+                unreadable: None,
+                adds,
+            }]
+        };
+        let report = run(
+            Channel::Release,
+            &Target {
+                git_ref: "v0.7.0".into(),
+                label: "0.7.0".into(),
+                current: true,
+            },
+            &unregistered(false),
+            &copies,
+            &|_| Ok(()),
+            &dir.0,
+            false,
+            false,
+        )
+        .unwrap();
+        assert!(report.contains("Already up to date."), "{report}");
+        assert_eq!(calls(&dir.0), [""; 0], "no Codex command runs");
+
+        let report = run(
+            Channel::Release,
+            &Target {
+                git_ref: "v0.7.0".into(),
+                label: "0.7.0".into(),
+                current: true,
+            },
+            &unregistered(true),
+            &copies,
+            &|_| Ok(()),
+            &dir.0,
+            true,
+            false,
+        )
+        .unwrap();
+        assert!(
+            report.contains("Codex: would run") && report.contains("--ref v0.7.0"),
+            "{report}"
+        );
+    }
+
+    #[test]
     fn an_app_whose_registration_cannot_be_read_is_left_alone() {
         let claude = Scratch::new("unreadable-claude");
         let codex = Scratch::new("unreadable-codex");
@@ -1381,6 +1534,7 @@ mod tests {
                 follows: Some(Some("nightly".into())),
                 source: Some(format!("{REPO}.git")),
                 unreadable: None,
+                adds: true,
             },
             Seen {
                 app: App::Codex,
@@ -1388,6 +1542,7 @@ mod tests {
                 follows: None,
                 source: None,
                 unreadable: Some(why.into()),
+                adds: true,
             },
         ];
         let copies = |_| Some((current.clone(), source.clone()));
@@ -1504,6 +1659,7 @@ mod tests {
             follows: Some(Some(git_ref.into())),
             source: Some(format!("{REPO}.git")),
             unreadable: None,
+            adds: true,
         }]
     }
 
