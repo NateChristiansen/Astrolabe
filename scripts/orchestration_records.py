@@ -46,15 +46,28 @@ EFFORT_CMD = re.compile(r'astrolabe(?:\.exe)?\s+(?:effort|activate)\b[^"\n]{0,60
 INITIATIVE_REF = re.compile(r'initiatives/([\w-]+)\.md|astrolabe(?:\.exe)?\s+initiative\s+\w+\s+([\w-]+)')
 BOARD = re.compile(r'astrolabe(?:\.exe)?\s+(?:home|status|board)\b')
 COMMIT = re.compile(r'\bgit\b(?:\s+-C\s+\S+)?\s+commit\b')
-SESSION_ID = re.compile(r'\b([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b')
+UUID = r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+SESSION_ID = re.compile(rf'\b({UUID})\b')
+LOCAL_ID = re.compile(rf'\b(local_{UUID})\b')
+# The app's notices: a session this one started finished a turn, or sent a message.
+FINISHED = re.compile(rf'\((local_{UUID})\) finished a turn')
+FINISHED_SESSION = re.compile(rf'\((local_{UUID})\) finished a turn[^<]{{0,160}}?\. Its Claude Code session is ({UUID})')
+FROM_SESSION = re.compile(rf'<cross-session-message from="(local_{UUID})"')
 TASK_ID = re.compile(r'running in background with ID: (\w+)')
-NOTICE_TASK = re.compile(r'<task-id>(\w+)</task-id>')
+NOTICE_TASK = re.compile(r'<task-notification>\s*<task-id>(\w+)</task-id>')
+SEND_TOOLS = ('SendMessage', 'send_message', 'start_session')
+# A tool call reading a background task's output names the task.
+TASK_REF = re.compile(r'tasks/(\w+)\.output|"(?:task_id|bash_id|shell_id)": "(\w+)"')
+TO_EFFORT = re.compile(r'^\s*(\d{3,4})\b')
 MACHINE = re.compile(r'\b(pc|deck|decks|mac|lock|queue|run|runs|headed|machine|worktree|oled|lcd)\b', re.I)
 OWNER_LOOK = re.compile(r"\bowner(?:'s)?\s+(?:look|play|pick|review|verdict|yes)", re.I)
 EVAL = re.compile(r'eval filed this|filed by an eval|eval run filed', re.I)
-# Set from the command line: named groups of initiatives, and efforts left out.
+# Set from the command line: named groups of initiatives, efforts left out, and which
+# sessions count as an effort's dispatcher ('record': the one of record at each save;
+# 'any': the earliest match across every launcher and initiative session, the old rule).
 GROUPS = {}
 EXCLUDED = set()
+RULE = {'dispatcher': 'record'}
 NOT_OWNER = ('<', '[Request interrupted', '[Image', 'This session is being continued',
              'Caveat:', 'Another Claude session sent', 'Stop hook feedback')
 
@@ -153,21 +166,36 @@ def notes_timeline(repo, commit, since):
 
 
 def new_session(sid, provider):
-    return {'id': sid, 'provider': provider, 'times': [], 'efforts': set(), 'initiatives': set(),
-            'worker': False, 'launches': [], 'refs': [], 'notices': [], 'owner': [],
-            'commits': [], 'tokens': collections.Counter(), 'first_prompt': None,
-            'bg_tasks': {}}
+    return {'id': sid, 'provider': provider, 'times': [], 'heard': [], 'efforts': set(),
+            'initiatives': set(), 'worker': False, 'launches': [], 'sends': [], 'refs': [], 'looks': [],
+            'notices': [], 'owner': [], 'commits': [], 'tokens': collections.Counter(),
+            'first_prompt': None, 'bg_tasks': {}, 'parent': None}
 
 
+# Every sending command seen: (sender session, recipients or None when unknown, squashed text).
 SENT = []
+# The app's local ids for Claude sessions, from its notices: {local id: transcript session id}.
+LOCAL = {}
+
+
+def resolve_sends(sessions):
+    """Turn app local ids in each send's recipients into transcript session ids."""
+    def resolve(to):
+        return None if to is None else frozenset(LOCAL.get(x, x) for x in to)
+    SENT[:] = [(sender, resolve(to), text) for sender, to, text in SENT]
+    for session in sessions.values():
+        session['sends'] = [(when, resolve(to)) for when, to in session['sends']]
 
 
 def drop_sent(session):
-    """A Codex user message that another session's command sent is the dispatcher's, not the owner's."""
+    """A user message that another session's command sent is that session's, not the owner's."""
     for when, text in session.pop('owner_text', []):
         key = text[:60]
-        if len(key) >= 20 and any(key in sent for sent in SENT):
+        mine = {session['id']} | {f'effort:{e}' for e in session['efforts']}
+        if len(key) >= 20 and any(sender != session['id'] and (to is None or to & mine)
+                                  and key in sent for sender, to, sent in SENT):
             session['owner'].remove(when)
+            session['dropped_as_sent'] = session.get('dropped_as_sent', 0) + 1
 
 
 def squash(text):
@@ -207,16 +235,38 @@ def owner_text(entry):
     return text
 
 
-def user_text(entry):
+def notice_text(entry):
+    """The text the app put in a user record: plain and text parts only. A tool result can
+    quote a notice (a transcript read back, say) without being one."""
     content = (entry.get('message') or {}).get('content')
     if isinstance(content, list):
-        return ''.join(cua.text_of(p.get('content')) if p.get('type') == 'tool_result'
-                       else (p.get('text') or '') for p in content if isinstance(p, dict))
+        return ''.join(p.get('text') or '' for p in content
+                       if isinstance(p, dict) and p.get('type') == 'text')
     return content if isinstance(content, str) else ''
 
 
+def targets(data, raw):
+    """Who a sending call is addressed to: app local ids, transcript or thread ids, or
+    'effort:N' for a name that starts with an effort number. None when it doesn't say."""
+    to = data.get('to') or data.get('session_id') or data.get('sessionId')
+    found = set()
+    if isinstance(to, str):
+        found |= set(LOCAL_ID.findall(to)) | set(SESSION_ID.findall(to))
+        number = TO_EFFORT.match(to)
+        if number:
+            found.add(f'effort:{int(number[1])}')
+    resumed = re.search(rf'codex(?:\.exe)?\s+exec\s+resume\s+({UUID})', raw)
+    if resumed:
+        found.add(resumed[1])
+    return found or None
+
+
 def read_claude(root, since, until):
-    """Claude sessions: one per top-level transcript id, subagents folded into the parent."""
+    """Claude sessions keyed by each record's own sessionId, subagents folded into it.
+
+    A resumed or forked transcript copies earlier records with their uuid and original
+    sessionId: each record counts once, for the session that wrote it. A file's own
+    new records go to its new session, whose parent is the session it copied from."""
     sessions = {}
     seen_records, requests = set(), {}
     files = []
@@ -229,9 +279,9 @@ def read_claude(root, since, until):
     for path in files:
         rel = os.path.relpath(path, root).split(os.sep)
         sub = 'subagents' in rel
-        sid = rel[-3] if sub else rel[-1][:-6]
-        session = sessions.setdefault(sid, new_session(sid, 'claude'))
+        file_sid = rel[-3] if sub else rel[-1][:-6]
         pending = {}
+        copied_from = collections.Counter()
         with open(path, encoding='utf-8', errors='replace') as lines:
             for line in lines:
                 if '"type":"assistant"' not in line and '"type":"user"' not in line:
@@ -241,23 +291,24 @@ def read_claude(root, since, until):
                     when = utc(entry['timestamp'])
                 except (ValueError, KeyError, TypeError, AttributeError):
                     continue
+                sid = entry.get('sessionId') or file_sid
+                if sid != file_sid and not sub:
+                    copied_from[sid] += 1
+                session = sessions.setdefault(sid, new_session(sid, 'claude'))
                 key = entry.get('uuid')
-                # A resumed or forked file repeats earlier records: count them once, but
-                # still read bindings from them, since the copy is bound as well.
-                copied = key in seen_records
-                seen_records.add(key)
+                copied = key is not None and key in seen_records
+                if key is not None:
+                    seen_records.add(key)
                 kind = entry.get('type')
                 message = entry.get('message') or {}
                 content = message.get('content')
-                if not since <= when < until:
-                    copied = True
+                outside = not since <= when < until
                 if kind == 'user':
-                    text = user_text(entry)
                     for part in content if isinstance(content, list) else ():
                         if isinstance(part, dict) and part.get('tool_use_id') in pending:
                             what, worker = pending.pop(part['tool_use_id'])
                             said = cua.text_of(part.get('content'))
-                            if what == 'bind' and not sub:
+                            if what == 'bind' and not sub and not copied:
                                 for _, effort, initiative in BOUND_ANY.findall(said[:600]):
                                     if effort:
                                         session['efforts'].add(int(effort))
@@ -266,26 +317,36 @@ def read_claude(root, since, until):
                                     session['worker'] |= worker and bool(effort)
                                 for effort in cua.CREATED.findall(said):
                                     session['efforts'].add(int(effort))
-                            if what[0] == 'launch':
+                            if what[0] == 'task' and not copied:
                                 task = TASK_ID.search(said)
                                 if task:
-                                    session['bg_tasks'][task[1]] = what[1]
+                                    session['bg_tasks'][task[1]] = what[1:]
                     if sub or copied:
                         continue
+                    text = notice_text(entry)
+                    for local, cc in FINISHED_SESSION.findall(text):
+                        LOCAL.setdefault(local, cc)
+                    if outside:
+                        continue
+                    session['heard'].append(when)
                     said = owner_text(entry)
                     if said is not None:
                         if session['first_prompt'] is None:
                             session['first_prompt'] = when
                         session['owner'].append(when)
+                        session.setdefault('owner_text', []).append((when, squash(said)))
                     elif text:
-                        ids = set(SESSION_ID.findall(text)) - {sid}
+                        named = {cc for _, cc in FINISHED_SESSION.findall(text)}
+                        locals_ = set(FINISHED.findall(text)) | set(FROM_SESSION.findall(text))
                         tasks = NOTICE_TASK.findall(text)
-                        if ids or tasks:
-                            session['notices'].append((when, ids, tasks))
+                        if named or locals_ or tasks:
+                            session['notices'].append((when, named, locals_, tasks))
                         if session['first_prompt'] is None and not entry.get('isMeta'):
                             session['first_prompt'] = when
                     continue
-                if not copied:
+                if copied:
+                    continue
+                if not outside:
                     session['times'].append(when)
                 for part in content if isinstance(content, list) else ():
                     if not isinstance(part, dict) or part.get('type') != 'tool_use':
@@ -295,22 +356,32 @@ def read_claude(root, since, until):
                     command = data.get('command') if isinstance(data.get('command'), str) else ''
                     if SELF_ACTIVATE.match(command):
                         pending[part.get('id')] = ('bind', '--worker' in command)
-                    if copied:
+                    if outside:
                         continue
+                    efforts, initiatives = refs_in(raw)
+                    ids = set(SESSION_ID.findall(raw)) - {sid}
                     if not sub and not SELF_ACTIVATE.match(command):
                         for effort in launched(raw):
                             session['launches'].append((when, effort))
-                            pending[part.get('id')] = (('launch', effort), False)
-                    efforts, initiatives = refs_in(raw)
+                        if launched(raw) or data.get('run_in_background'):
+                            # A background task remembers which efforts and sessions it was started for.
+                            pending[part.get('id')] = (('task', efforts | launched(raw), ids), False)
                     if efforts or initiatives:
                         session['refs'].append((when, efforts, initiatives))
+                    tasks = {a or b for a, b in TASK_REF.findall(raw)}
+                    if ids or tasks:
+                        session['looks'].append((when, ids, tasks))
                     if command and COMMIT.search(command):
                         session['commits'].append(when)
-                    if 'codex' in raw:
-                        SENT.append(squash(raw))
+                    name = part.get('name') or ''
+                    if name.endswith(SEND_TOOLS) or 'codex' in raw:
+                        to = targets(data, raw)
+                        SENT.append((sid, to, squash(raw)))
+                        if to and not sub:
+                            session['sends'].append((when, to))
                 usage = message.get('usage')
                 rid = message.get('id') or key
-                if copied or not usage or message.get('model') in (None, '<synthetic>'):
+                if outside or not usage or message.get('model') in (None, '<synthetic>'):
                     continue
                 # A response is logged once per content block; the last line has the final usage.
                 owner_of = requests.setdefault(rid, sid)
@@ -320,11 +391,22 @@ def read_claude(root, since, until):
                         'write': usage.get('cache_creation_input_tokens') or 0,
                         'read': usage.get('cache_read_input_tokens') or 0,
                         'out': usage.get('output_tokens') or 0}
+        if copied_from and not sub:
+            own = sessions.setdefault(file_sid, new_session(file_sid, 'claude'))
+            own['parent'] = own['parent'] or copied_from.most_common(1)[0][0]
     for session in sessions.values():
         rows = session.pop('rows', {})
         for row in rows.values():
             session['tokens'].update(row)
         session['tokens']['requests'] = len(rows)
+    # A fork or resume that never bound itself carries on its parent's binding.
+    for session in sorted(sessions.values(), key=lambda s: s['id']):
+        parent = sessions.get(session['parent'])
+        if parent and not session['efforts'] and not session['initiatives']:
+            session['efforts'] = set(parent['efforts'])
+            session['initiatives'] = set(parent['initiatives'])
+            session['worker'] = parent['worker']
+            session['inherited'] = True
     return sessions
 
 
@@ -347,7 +429,8 @@ def read_codex(roots, since, until):
         sid = None
         session = None
         pending = {}
-        last_total = None
+        # The running total at the window's start and at its end: the window gets the difference.
+        opening = last_total = None
         for line in rollout_lines(path):
             try:
                 entry = json.loads(line)
@@ -369,14 +452,18 @@ def read_codex(roots, since, until):
             if session is None:
                 sid = os.path.basename(path).split('.')[0][-36:]
                 session = sessions.setdefault(sid, new_session(sid, 'codex'))
-            key = (sid, entry['timestamp'], hash(line))
+            if kind == 'event_msg' and typ == 'token_count':
+                total = (payload.get('info') or {}).get('total_token_usage')
+                if total and when < since:
+                    opening = total
+                elif total and when < until:
+                    last_total = total
+                continue
+            # The thread id is left out, so a record copied into another thread counts once.
+            key = (entry['timestamp'], hash(line))
             if key in seen:
                 continue
             seen.add(key)
-            if kind == 'event_msg' and typ == 'token_count':
-                info = payload.get('info') or {}
-                last_total = info.get('total_token_usage') or last_total
-                continue
             if not since <= when < until:
                 continue
             if kind != 'response_item':
@@ -390,7 +477,11 @@ def read_codex(roots, since, until):
                 if session['first_prompt'] is None:
                     session['first_prompt'] = when
                 session['owner'].append(when)
+                session['heard'].append(when)
                 session.setdefault('owner_text', []).append((when, squash(text)))
+                continue
+            if typ == 'message' and payload.get('role') == 'user':
+                session['heard'].append(when)
                 continue
             if typ == 'message' and payload.get('role') == 'assistant' or typ == 'reasoning':
                 session['times'].append(when)
@@ -407,10 +498,20 @@ def read_codex(roots, since, until):
                 efforts, initiatives = refs_in(raw)
                 if efforts or initiatives:
                     session['refs'].append((when, efforts, initiatives))
+                ids = set(SESSION_ID.findall(raw)) - {sid}
+                if ids:
+                    session['looks'].append((when, ids, set()))
                 if COMMIT.search(raw):
                     session['commits'].append(when)
-                if 'codex' in raw:
-                    SENT.append(squash(raw))
+                if 'codex' in raw or (payload.get('name') or '').endswith(SEND_TOOLS):
+                    try:
+                        data = json.loads(raw)
+                    except ValueError:
+                        data = {}
+                    to = targets(data if isinstance(data, dict) else {}, raw)
+                    SENT.append((sid, to, squash(raw)))
+                    if to:
+                        session['sends'].append((when, to))
                 continue
             if typ in ('function_call_output', 'custom_tool_call_output') \
                     and payload.get('call_id') in pending:
@@ -426,10 +527,14 @@ def read_codex(roots, since, until):
                 for effort in cua.CREATED.findall(said[:800]):
                     session['efforts'].add(int(effort))
         if session is not None and last_total:
-            tally = {'fresh': (last_total.get('input_tokens') or 0) - (last_total.get('cached_input_tokens') or 0),
-                     'read': last_total.get('cached_input_tokens') or 0,
-                     'write': last_total.get('cache_write_input_tokens') or 0,
-                     'out': last_total.get('output_tokens') or 0}
+            def tally_of(total):
+                total = total or {}
+                return {'fresh': (total.get('input_tokens') or 0) - (total.get('cached_input_tokens') or 0),
+                        'read': total.get('cached_input_tokens') or 0,
+                        'write': total.get('cache_write_input_tokens') or 0,
+                        'out': total.get('output_tokens') or 0}
+            before = tally_of(opening)
+            tally = {k: v - before[k] for k, v in tally_of(last_total).items()}
             # Copies of one thread share the same running total: keep the largest.
             if sum(tally.values()) > sum(session['tokens'][k] for k in tally):
                 for k, v in tally.items():
@@ -452,8 +557,6 @@ def wait_kind(status, wait):
             return 'dispatcher review'
         if OWNER_LOOK.search(text):
             return 'owner'
-        if 'review' in text:
-            return 'dispatcher review'
         if 'land' in text:
             return 'to land'
         return 'other'
@@ -497,18 +600,14 @@ def status_at(saves, moment):
 
 
 def worker_activity(sessions):
-    """{effort: sorted record times of its worker sessions}."""
-    activity = collections.defaultdict(list)
-    for session in sessions.values():
-        if session['worker'] and len(session['efforts']) == 1:
-            activity[next(iter(session['efforts']))].extend(session['times'])
-    for times in activity.values():
-        times.sort()
-    return activity
+    """{worker session id: sorted record times}: one line per worker session, however many
+    efforts it's bound to, and two workers on one effort count twice."""
+    return {s['id']: sorted(s['times']) for s in sessions.values()
+            if s['worker'] and s['efforts'] and not s.get('helper') and s['times']}
 
 
 def live_count(activity, moment):
-    """Efforts with a worker record in the LIVE window up to the moment."""
+    """Worker sessions with a record in the LIVE window up to the moment."""
     count = 0
     for times in activity.values():
         at = bisect.bisect_right(times, moment)
@@ -517,25 +616,54 @@ def live_count(activity, moment):
     return count
 
 
+def review_opened(saves, here):
+    """When the review that `here` belongs to began: the first review save after the last
+    save that wasn't review. None when the history starts in review, as it can when the
+    lookback cuts it."""
+    before = [s for s in saves if s['time'] <= here['time'] and s['status'] != 'review']
+    if not before:
+        return None
+    return next(s['time'] for s in saves if s['time'] > before[-1]['time'] and s['status'] == 'review')
+
+
 def measure(timeline, bodies, sessions, since, until):
     efforts = {}
     for number, saves in sorted(timeline.items()):
         if number in EXCLUDED or EVAL.search(bodies.get(number, '')):
             continue
+        # Nothing after the window's end is known yet: trim before working anything out.
+        saves = [s for s in saves if s['time'] < until]
         if not any(since <= s['time'] < until for s in saves):
             continue
         efforts[number] = saves
-    # Who worked on and who launched each effort.
+    # Who worked on and who launched or messaged each effort.
     workers = collections.defaultdict(list)
     launches = collections.defaultdict(list)
+    contacts = collections.defaultdict(list)
     by_id = {}
     for session in sessions.values():
         by_id[session['id']] = session
-        if session['worker'] and len(session['efforts']) == 1:
-            workers[next(iter(session['efforts']))].append(session)
+    for session in sorted(sessions.values(), key=lambda s: s['id']):
+        if session['worker'] and not session.get('helper'):
+            for effort in session['efforts']:
+                workers[effort].append(session)
         for when, effort in session['launches']:
             if not (session['worker'] and effort in session['efforts']):
                 launches[effort].append((when, session['id']))
+                contacts[effort].append((when, session['id']))
+        if session['worker']:
+            continue
+        for when, to in session['sends']:
+            reached = set()
+            for target in to:
+                if target.startswith('effort:'):
+                    reached.add(int(target[7:]))
+                elif target in by_id and by_id[target]['worker']:
+                    reached |= by_id[target]['efforts']
+            for effort in reached:
+                contacts[effort].append((when, session['id']))
+    for items in contacts.values():
+        items.sort()
     activity = worker_activity(sessions)
 
     def live_at(moment):
@@ -547,6 +675,27 @@ def measure(timeline, bodies, sessions, since, until):
             save = status_at(saves, moment)
             count += bool(save and save['status'] == 'active')
         return count
+
+    def candidates(number, inits, worker_ids):
+        """The old rule: every launcher, then every other session bound to the initiative."""
+        found = sorted({d for _, d in launches.get(number, [])})
+        found += sorted(s['id'] for s in sessions.values()
+                        if s['initiatives'] & inits and s['id'] not in found
+                        and s['id'] not in worker_ids)
+        return found
+
+    def dispatcher_at(number, inits, worker_ids, moment):
+        """The dispatcher of record at a moment: whoever last launched or messaged the
+        effort's worker by then. With none seen, the initiative session last active by then."""
+        if RULE['dispatcher'] == 'any':
+            return candidates(number, inits, worker_ids)
+        before = [d for when, d in contacts.get(number, []) if when <= moment]
+        if before:
+            return [before[-1]]
+        active = [(s['all'][bisect.bisect_right(s['all'], moment) - 1], s['id']) for s in sessions.values()
+                  if s['initiatives'] & inits and s['id'] not in worker_ids and not s['worker']
+                  and s['all'] and s['all'][0] <= moment]
+        return [max(active)[1]] if active else []
 
     # Batches: one dispatcher's launches within WAVE of each other.
     batch_of = {}
@@ -570,7 +719,15 @@ def measure(timeline, bodies, sessions, since, until):
             name = f'{dispatcher[:8]}#{index + 1}'
             for when, effort in wave:
                 batch_of[effort] = {'batch': name, 'size': len(wave), 'dispatcher': dispatcher,
-                                    'launched': when, 'earlier_waves': index}
+                                    'launched': when, 'members': [e for _, e in wave]}
+
+    def earlier_milestone(number, inits, moment):
+        """Another effort had reached review or done before the moment, saved under one of
+        this effort's initiatives."""
+        return any(other != number and any(s['status'] in ('review', 'done') and s['time'] < moment
+                                           and s['initiative'] in inits for s in saves)
+                   for other, saves in timeline.items() if other not in EXCLUDED)
+
     rows = []
     reads = []
     for number, saves in efforts.items():
@@ -617,11 +774,8 @@ def measure(timeline, bodies, sessions, since, until):
                 tokens.update(session['tokens'])
                 owner += len([t for t in session['owner'] if t != session['first_prompt']
                               or session['id'] not in worker_ids])
-        dispatchers = sorted({d for _, d in launches.get(number, [])})
-        dispatchers += sorted(s['id'] for s in sessions.values()
-                              if s['initiatives'] & inits and s['id'] not in dispatchers
-                              and s['id'] not in worker_ids)
         review_spans = []
+        unknown_starts = 0
         for here, after in zip(saves, saves[1:]):
             if here['status'] != 'review' or here['time'] < since or after['status'] == 'review':
                 continue
@@ -629,16 +783,20 @@ def measure(timeline, bodies, sessions, since, until):
             close = next((s for s in saves if s['time'] > here['time'] and s['status'] != 'review'), None)
             if close is None or close is not after:
                 continue
-            opened = max((s['time'] for s in saves if s['time'] <= here['time'] and s['status'] != 'review'),
-                         default=here['time'])
-            opened = next(s['time'] for s in saves if s['time'] > opened and s['status'] == 'review')
+            opened = review_opened(saves, here)
+            if opened is None:
+                unknown_starts += 1
+                continue
             if close['time'] - opened < dt.timedelta(hours=1):
                 continue
             asked = control = None
             middle = opened + (close['time'] - opened) / 2
-            for did in dispatchers or sorted(x['id'] for x in sessions.values() if number in x['efforts']):
+            holders = dispatcher_at(number, inits, worker_ids, opened)
+            if RULE['dispatcher'] == 'any' and not holders:
+                holders = sorted(x['id'] for x in sessions.values() if number in x['efforts'])
+            for did in holders:
                 d = by_id.get(did)
-                if d and d['times'] and d['times'][0] <= close['time']:
+                if d and d['all'] and d['all'][0] <= close['time']:
                     asked = bool(asked) or any(close['time'] - dt.timedelta(hours=1) <= t <= close['time']
                                                for t in d['owner'])
                     # The same test at the span's middle: how often an owner message is near by chance.
@@ -648,7 +806,7 @@ def measure(timeline, bodies, sessions, since, until):
                                  'closed_to': close['status'], 'owner_message_hour_before': asked,
                                  'owner_message_hour_before_middle': control,
                                  'opened': iso(opened), 'closed': iso(close['time']),
-                                 'closed_by': close['session'], 'dispatchers': dispatchers})
+                                 'closed_by': close['session'], 'dispatchers': holders})
         batch = batch_of.get(number)
         group = group_of(inits, bool(mine or batch))
         if not inits and batch:
@@ -659,10 +817,10 @@ def measure(timeline, bodies, sessions, since, until):
             shape = 'no launch seen'
         elif batch['size'] > 1:
             shape = 'independent'
-        elif batch['earlier_waves']:
+        elif earlier_milestone(number, inits, batch['launched']):
             shape = 'sequential'
         else:
-            shape = 'alone, first'
+            shape = 'alone'
         end = done or until
         lives = [live_at(start + i * LIVE) for i in range(int((end - start) / LIVE) + 1)] + [live_at(end)]
         # Handoff saves and the dispatcher's first read of each.
@@ -676,38 +834,46 @@ def measure(timeline, bodies, sessions, since, until):
             if not handoff or not changed:
                 continue
             moment = save['time']
-            best = note = None
+            saver = save['session']
+            best = note = look = None
             busy = False
             seen_dispatcher = False
-            for did in dispatchers:
+            holders = dispatcher_at(number, inits, worker_ids, moment)
+            for did in holders:
                 d = by_id.get(did)
-                if not d or not d['times']:
-                    continue
-                if d['times'][-1] < moment:
+                if not d or not d['all'] or d['all'][-1] < moment:
                     continue
                 seen_dispatcher = True
-                at = bisect.bisect_left(d['times'], moment)
-                busy |= bool(at and d['times'][at - 1] > moment - BUSY)
-                tasks = {t for t, e in d['bg_tasks'].items() if e == number}
-                for when, ids, notice_tasks in d['notices']:
-                    if when >= moment and (ids & worker_ids or tasks & set(notice_tasks)):
+                at = bisect.bisect_left(d['all'], moment)
+                busy |= bool(at and d['all'][at - 1] > moment - BUSY)
+                tasks = {t for t, (efforts_, ids) in d['bg_tasks'].items() if number in efforts_ or saver in ids}
+                # A notice counts only when it names the worker that saved.
+                for when, named, locals_, notice_tasks in d['notices']:
+                    if when >= moment and (saver in named or any(LOCAL.get(x) == saver for x in locals_)
+                                           or tasks & set(notice_tasks)):
                         best = when if best is None else min(best, when)
                         break
                 for when, refs, initiatives in d['refs']:
                     if when >= moment and (number in refs or initiatives & (inits | {'*'})):
                         note = when if note is None else min(note, when)
                         break
-            first = min([t for t in (best, note) if t], default=None)
+                # A tool call naming the worker that saved, or a task started for it.
+                for when, ids, task_refs in d['looks']:
+                    if when >= moment and (saver in ids or task_refs & tasks):
+                        look = when if look is None else min(look, when)
+                        break
+            first = min([t for t in (best, note, look) if t], default=None)
             reads.append({
-                'effort': number, 'group': group, 'shape': shape, 'status': save['status'],
+                'effort': number, 'group': group, 'shape': shape, 'repo': saves[-1]['repo'],
+                'status': save['status'],
                 'wait': wait_kind(save['status'], save['wait']), 'saved': iso(moment),
                 'dispatcher_seen': seen_dispatcher, 'busy': busy,
                 'first_read_min': minutes(first - moment) if first else None,
                 'note_read_min': minutes(note - moment) if note else None,
                 'read_at': iso(first), 'read_via': None if first is None else
-                ('notice' if first == best else 'tool call'), 'saved_by': save['session'],
+                ('notice' if first == best else 'tool call'), 'saved_by': saver,
                 'worker': '+'.join(sorted({s['provider'] for s in mine})) or 'unknown',
-                'dispatchers': dispatchers,
+                'dispatchers': holders,
                 'live_workers': live_at(moment), 'open_efforts': open_at(moment)})
         rows.append({
             'effort': number, 'group': group, 'shape': shape,
@@ -718,13 +884,33 @@ def measure(timeline, bodies, sessions, since, until):
             'active_hours': round(spans['active'] / 3600, 2),
             'review_hours': {k[8:]: round(v / 3600, 2) for k, v in sorted(spans.items()) if k.startswith('review')},
             'blocked_hours': {k[9:]: round(v / 3600, 2) for k, v in sorted(spans.items()) if k.startswith('blocked')},
-            'long_reviews': review_spans,
+            'long_reviews': review_spans, 'review_start_unknown': unknown_starts,
             'returns_from_review': returns, 'fix_commits_after_review': fix_commits if mine else None,
             'worker_sessions': len(mine), 'tokens': dict(sorted(tokens.items())),
             'owner_messages': owner if any(s['efforts'] == {number} for s in sessions.values()) else None,
             'live_workers_mean': round(statistics.mean(lives), 2) if lives else None,
             'live_workers_max': max(lives) if lives else None})
-    return rows, reads, launches
+    batches = []
+    members_of = collections.defaultdict(list)
+    for row in rows:
+        if row['batch'] in {b['batch'] for b in batch_of.values()}:
+            members_of[row['batch']].append(row)
+    for name, items in sorted(members_of.items()):
+        first = min(batch_of[r['effort']]['launched'] for r in items)
+        last = max(utc(r['ended']) if r['ended'] else until for r in items)
+        samples = [first + i * LIVE for i in range(int((last - first) / LIVE) + 1)]
+        together = [sum(bool((s := status_at(efforts[r['effort']], t)) and s['status'] == 'active')
+                        for r in items) for t in samples]
+        batches.append({
+            'batch': name, 'dispatcher': batch_of[items[0]['effort']]['dispatcher'][:8],
+            'efforts': sorted(r['effort'] for r in items), 'size': len(items),
+            'repos': sorted({r['repo'] for r in items}), 'groups': sorted({r['group'] for r in items}),
+            'shapes': sorted({r['shape'] for r in items}), 'launched': iso(first),
+            'span_hours': hours(last - first), 'finished': sum(bool(r['ended']) for r in items),
+            'members_active_mean': round(statistics.mean(together), 2) if together else None,
+            'members_active_max': max(together) if together else None,
+            'live_workers_mean': round(statistics.mean(live_at(t) for t in samples), 2) if samples else None})
+    return rows, reads, launches, batches
 
 
 def shared_tokens(sessions, launches):
@@ -761,16 +947,15 @@ def shared_tokens(sessions, launches):
 def aggregate(rows, reads):
     groups = collections.defaultdict(list)
     for row in rows:
-        groups[(row['group'], row['shape'], row['provider'])].append(row)
+        groups[(row['group'], row['shape'], row['provider'], row['repo'])].append(row)
     out = []
-    for (group, shape, provider), items in sorted(groups.items()):
+    for (group, shape, provider, repo), items in sorted(groups.items()):
         finished = [r['hours_to_end'] for r in items if 'hours_to_end' in r]
         total = lambda r: sum(r['tokens'].get(k, 0) for k in ('fresh', 'write', 'read', 'out'))  # noqa: E731
-        item_reads = [x for x in reads if (x['group'], x['shape']) == (group, shape)
-                      and x['effort'] in {r['effort'] for r in items}]
+        item_reads = [x for x in reads if x['effort'] in {r['effort'] for r in items}]
         observed = [x['first_read_min'] for x in item_reads if x['first_read_min'] is not None]
         out.append({
-            'group': group, 'shape': shape, 'provider': provider, 'efforts': len(items),
+            'group': group, 'shape': shape, 'provider': provider, 'repo': repo, 'efforts': len(items),
             'batches': len({r['batch'] for r in items}),
             'finished': len(finished), 'open': len(items) - len(finished),
             'hours_to_end': summary(finished),
@@ -902,7 +1087,11 @@ def main():
                         help='effort numbers to leave out, such as eval filings')
     parser.add_argument('--efforts', help='only print these efforts, comma separated')
     parser.add_argument('--live-at', help='only print live workers at these ISO times, comma separated')
+    parser.add_argument('--dispatcher-rule', choices=('record', 'any'), default='record',
+                        help="record: the dispatcher of record at each save (default); "
+                             "any: the earliest match across every candidate, the rule before review")
     args = parser.parse_args()
+    RULE['dispatcher'] = args.dispatcher_rule
     for spec in args.group:
         name, _, slugs = spec.partition('=')
         GROUPS[name] = set(slugs.split(','))
@@ -916,27 +1105,31 @@ def main():
     codex_roots = sorted(os.path.join(args.frozen, d) for d in os.listdir(args.frozen) if d.startswith('codex-'))
     sessions = read_claude(os.path.join(args.frozen, 'claude-projects'), since, until)
     sessions.update(read_codex(codex_roots, since, until))
+    resolve_sends(sessions)
     for session in sessions.values():
         session['times'].sort()
+        session['all'] = sorted(session['times'] + session['heard'])
         drop_sent(session)
     if args.live_at:
         activity = worker_activity(sessions)
         report = {}
         for stamp in args.live_at.split(','):
             moment = utc(stamp)
-            report[iso(moment)] = sorted(e for e, times in activity.items()
-                                         if live_count({e: times}, moment))
+            report[iso(moment)] = sorted((
+                {'session': sid[:8], 'efforts': sorted(sessions[sid]['efforts'])}
+                for sid, times in activity.items() if live_count({sid: times}, moment)), key=lambda x: x['session'])
         json.dump(report, sys.stdout, indent=1, sort_keys=True)
         sys.stdout.write('\n')
         return
-    rows, reads, launches = measure(timeline, bodies, sessions, since, until)
+    rows, reads, launches, batches = measure(timeline, bodies, sessions, since, until)
     if args.efforts:
         wanted = {int(n) for n in args.efforts.split(',')}
         report = {'efforts': [r for r in rows if r['effort'] in wanted],
                   'reads': [x for x in reads if x['effort'] in wanted]}
     else:
         report = {'coverage': coverage(rows, reads, sessions, since, until),
-                  'batches': aggregate(rows, reads), 'waits_by_live_workers': by_live(reads),
+                  'groups': aggregate(rows, reads), 'batches': batches,
+                  'waits_by_live_workers': by_live(reads),
                   'where_time_goes': where_time_goes(rows),
                   'shared_tokens': shared_tokens(sessions, launches), 'efforts': rows, 'reads': reads}
     json.dump(report, sys.stdout, indent=1, sort_keys=True)
