@@ -1427,15 +1427,18 @@ fn issue_line(issues: &[String], team: Option<&str>) -> String {
     }
     if !linear.is_empty() {
         let ids: Vec<&str> = linear.iter().map(|n| n.as_str()).collect();
+        let parts: Vec<String> = ids.iter().map(|n| format!("`part of {n}`")).collect();
         lines += &format!(
-            "- issue: {}: this work answers it in Linear. The landing commit's subject becomes the merge request's title, and Linear closes the issue when a merge request with its ID in the title merges. So the landing that finishes the work names {}, and one that leaves work open says `part of {}`, which keeps the issue open; marking the effort done reports any issue main names no other way.\n",
+            "- issue: {}: this work answers it in Linear. The landing commit's subject becomes the merge request's title, and Linear closes the issue when a merge request with its ID in the title merges. So the landing that finishes the work names {}, and one that leaves work open says {} instead, which keeps the issue open; marking the effort done reports any issue main names no other way.\n",
             ids.join(", "),
             ids.join(" and "),
-            ids[0]
+            parts.join(" and ")
         );
     } else if let Some(team) = team {
+        // The note holds one `issue:` list, so a GitHub issue there stays in it.
+        let kept: String = github.iter().map(|n| format!("{n}, ")).collect();
         lines += &format!(
-            "- issue: none in Linear, and this repo's work is tracked there, team {team}. Before the work starts, find its issue or file one the way the repo's guide says, then ask the owner to add `issue: {team}-<n>` to this effort's note.\n"
+            "- issue: none in Linear, and this repo's work is tracked there, team {team}. Before the work starts, find its issue or file one the way the repo's guide says, then ask the owner to let you set `issue: {kept}{team}-<n>` in this effort's note and reload the effort.\n"
         );
     }
     lines

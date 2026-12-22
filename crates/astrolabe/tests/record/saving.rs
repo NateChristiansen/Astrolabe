@@ -1041,7 +1041,7 @@ fn an_effort_for_a_linear_issue_says_to_name_it_and_reports_it_when_done() {
     assert!(
         out.contains("- issue: #5: this work answers it on GitHub.")
             && out.contains("- issue: ROU-12, ROU-13: this work answers it in Linear.")
-            && out.contains("the landing that finishes the work names ROU-12 and ROU-13, and one that leaves work open says `part of ROU-12`"),
+            && out.contains("the landing that finishes the work names ROU-12 and ROU-13, and one that leaves work open says `part of ROU-12` and `part of ROU-13` instead"),
         "{out}"
     );
     assert!(
@@ -1101,7 +1101,10 @@ fn a_repo_tracked_in_linear_asks_for_the_issue_before_and_after_filing() {
         "{start}"
     );
     // Filed without one, or with only a GitHub issue, the effort still says it has none there.
-    for (session, flag) in [("s2", ""), ("s3", " --issue 5")] {
+    for (session, flag, set) in [
+        ("s2", "", "`issue: ROU-<n>`"),
+        ("s3", " --issue 5", "`issue: 5, ROU-<n>`"),
+    ] {
         let (out, ok) = mac.bash(
             session,
             &format!("astrolabe effort new --title \"Ink {session}\"{flag} <<'ASTROLABE'\ngoal\nASTROLABE\n"),
@@ -1110,7 +1113,7 @@ fn a_repo_tracked_in_linear_asks_for_the_issue_before_and_after_filing() {
         assert!(
             out.contains(
                 "- issue: none in Linear, and this repo's work is tracked there, team ROU."
-            ),
+            ) && out.contains(set),
             "{out}"
         );
     }

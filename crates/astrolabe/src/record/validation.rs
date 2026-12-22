@@ -404,32 +404,49 @@ pub(crate) fn linear_id(s: &str) -> Option<String> {
 }
 
 /// Whether upper-cased text right before a Linear ID makes it a partial landing: `PART OF`,
-/// with any spacing. In `part of ROU-12 and ROU-13`, the words cover the first ID only.
+/// with any spacing, on the ID's own line, also ahead of a list, as in
+/// `part of ROU-12, ROU-13 and ROU-14`.
 fn partial(before: &str) -> bool {
-    let mut words = before.split_whitespace().rev();
-    let spaced = before.ends_with(char::is_whitespace);
-    let part = |w: &str| w.trim_start_matches(|c: char| !c.is_alphanumeric()) == "PART";
-    spaced && words.next() == Some("OF") && words.next().is_some_and(part)
+    let bare = |w: &str| {
+        w.trim_matches(|c: char| !c.is_alphanumeric())
+            .to_ascii_uppercase()
+    };
+    let listed = |w: &&str| matches!(bare(w).as_str(), "" | "AND") || linear_id(&bare(w)).is_some();
+    let before = before.rsplit('\n').next().unwrap_or_default();
+    let mut words = before.split_whitespace().rev().skip_while(listed);
+    before.ends_with(char::is_whitespace)
+        && words.next() == Some("OF")
+        && words.next().is_some_and(|w| bare(w) == "PART")
 }
 
 /// Whether a commit message names Linear issue `id` as a whole word, in any case. Linear
 /// links a merge request by the ID in its title and closes the issue when it merges; a
 /// squash or merge commit carries that title, so naming the ID is what reaching main means.
-/// `part of ROU-12` doesn't count: Linear links that merge and leaves the issue open.
+/// `part of ROU-12` doesn't count: Linear links that merge and leaves the issue open. Nor
+/// does the ID in a merge commit's branch name, when the same message calls it a part.
 pub(crate) fn names(message: &str, id: &str) -> bool {
     let text = message.to_ascii_uppercase();
     let mark = id.to_ascii_uppercase();
+    let (mut part, mut branch) = (false, false);
     let mut from = 0;
     while let Some(at) = text[from..].find(&mark).map(|i| i + from) {
         from = at + mark.len();
         let before = text[..at].chars().next_back();
         let after = text[from..].chars().next();
         let word = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
-        if !word(before) && !word(after) && !partial(&text[..at]) {
+        if word(before) || word(after) {
+            continue;
+        }
+        let line = text[..at].rsplit('\n').next().unwrap_or_default();
+        if partial(&text[..at]) {
+            part = true;
+        } else if line.starts_with("MERGE BRANCH '") {
+            branch = true;
+        } else {
             return true;
         }
     }
-    false
+    branch && !part
 }
 
 /// GitHub's closing keywords: one of these, an optional colon, then `#N`, closes issue N
@@ -688,11 +705,20 @@ mod tests {
             assert!(!names(no, "ROU-12"), "{no}");
         }
         // A partial landing leaves the issue open, unless the message also names it plainly.
-        for no in ["feat: part of ROU-12 ink", "(Part  of rou-12) ink"] {
+        for no in [
+            "feat: part of ROU-12 ink",
+            "(Part  of rou-12) ink",
+            "feat: part of ROU-11, ROU-12 ink",
+            "feat: part of ROU-11 and ROU-12",
+            "Merge branch 'rou-12-ink' into 'main'\n\nfeat: part of ROU-12 ink",
+        ] {
             assert!(!names(no, "ROU-12"), "{no}");
         }
         for yes in [
             "part of ROU-12\n\nCloses ROU-12",
+            "Merge branch 'part-of-ink' into 'main'\n\nROU-12 ink",
+            "part of ROU-11\nROU-12 ink",
+            "part of ROU-11, finishes ROU-12",
             "counterpart of ROU-12",
             "end of ROU-12",
         ] {
