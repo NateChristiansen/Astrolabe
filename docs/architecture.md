@@ -10,7 +10,7 @@ Loading an effort adds its settings, current state, Pieces and linked initiative
 
 The rules delivered with a binding depend on its role. An owner's effort gets every rule: saving, Current state, decisions, plans and Pieces, states, the journal, lessons, initiative filing and how orchestration works. A worker gets the same saving rules without the journal, lessons, filing or orchestration, then its restrictions last. An initiative binding gets saving, decisions, states without review, the initiative's journal line, lessons and the orchestrator's steps.
 
-Subagents receive the shell guard, but don't inherit the parent session's context or authority automatically, and can't bind to an effort. So each worker is a separate session, whose first command is `astrolabe activate --effort <number> --worker --model <model> --reasoning <effort>` to receive its effort's context, naming the model and effort it was launched on. A worker saves that effort's own record and nothing else; the dispatcher files efforts, writes the journal and marks each done.
+Subagents receive the shell guard, but don't inherit the parent session's context or authority automatically, and can't bind to an effort. So each worker is a separate session, whose first command is `astrolabe activate --effort <number> --worker --model <model> --reasoning <effort>` to receive its effort's context, naming the model and effort it was launched on. A worker saves that effort's own record and nothing else; the dispatcher files efforts and writes the journal. Whoever sees an effort's finish line met marks it done, the worker included.
 
 Effort involvement and authority are context supplied to agents. They aren't enforced permissions.
 

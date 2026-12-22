@@ -38,7 +38,7 @@ The rename comes before the stop because a launch that only replied and stopped 
 
 Keep stdin closed: an open stdin leaves `codex exec` waiting forever. It may still print "Reading additional input from stdin..."; that's harmless. Every argument is in single quotes and none holds a double quote, so no shell splits it.
 
-GPT-6.2 Sol at medium is for routine work. For demanding work use `-m gpt-6.2-astra`, give the reason in the brief, and name the same model and effort in the activate line. The guard refuses a launch that doesn't name both, and binding is refused when Codex reports a different model ([worker model and effort](hosts.md#worker-model-and-effort)). A profile (`-p`) alone doesn't count. `--approve-for-me` selects automatic approval review with the workspace sandbox; use it only within the approved authority. If the dispatcher's own sandbox blocks the launch from starting its session storage, request host approval for that one launch.
+GPT-6.2 Sol at medium is for routine work. For demanding work use `-m gpt-6.3-astra`, give the reason in the brief, and name the same model and effort in the activate line. The guard refuses a launch that doesn't name both, and binding is refused when Codex reports a different model ([worker model and effort](hosts.md#worker-model-and-effort)). A profile (`-p`) alone doesn't count. `--approve-for-me` selects automatic approval review with the workspace sandbox; use it only within the approved authority. If the dispatcher's own sandbox blocks the launch from starting its session storage, request host approval for that one launch.
 
 With `--worktree` the turn can take a few minutes, mostly checkout time.
 
