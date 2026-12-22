@@ -1989,7 +1989,8 @@ fn save_target(
 /// from the last fetch: an effort can be done while the issue it answers stays open, because
 /// the issue number never reached the landed commit (2026-11-07: five fixed issues sat open).
 /// A Linear issue (an ID such as `ROU-12`) counts as reaching main when a commit there names
-/// it, since the merge request that closes it carries the ID in its title.
+/// it other than as `part of ROU-12`, since the merge request that closes it carries the ID in
+/// its title and a partial one leaves it open.
 fn issue_report(checkout: Option<&Path>, issue: &str) -> String {
     // Split on any comma: a hand-edited `5,6` is two issues, as the session context reads it.
     let all: Vec<String> = (issue.split(','))
@@ -2072,7 +2073,7 @@ fn issue_report(checkout: Option<&Path>, issue: &str) -> String {
     }
     if !unnamed.is_empty() {
         said.push(format!(
-            "No commit on main here, as of the last fetch, names {}, so Linear won't close it on its own. Land it through a merge request with the ID in its title, or ask the owner before closing it by hand.",
+            "No commit on main here, as of the last fetch, names {} (one that says `part of` it doesn't count), so Linear won't close it on its own. Land the last of the work through a merge request with the ID in its title, or ask the owner before closing it by hand.",
             tag(&unnamed)
         ));
     }

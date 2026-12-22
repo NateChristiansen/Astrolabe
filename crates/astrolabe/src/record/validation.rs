@@ -403,9 +403,19 @@ pub(crate) fn linear_id(s: &str) -> Option<String> {
     (key_ok && n_ok).then(|| format!("{}-{}", key.to_ascii_uppercase(), n.trim_start_matches('0')))
 }
 
+/// Whether upper-cased text right before a Linear ID makes it a partial landing: `PART OF`,
+/// with any spacing. In `part of ROU-12 and ROU-13`, the words cover the first ID only.
+fn partial(before: &str) -> bool {
+    let mut words = before.split_whitespace().rev();
+    let spaced = before.ends_with(char::is_whitespace);
+    let part = |w: &str| w.trim_start_matches(|c: char| !c.is_alphanumeric()) == "PART";
+    spaced && words.next() == Some("OF") && words.next().is_some_and(part)
+}
+
 /// Whether a commit message names Linear issue `id` as a whole word, in any case. Linear
 /// links a merge request by the ID in its title and closes the issue when it merges; a
 /// squash or merge commit carries that title, so naming the ID is what reaching main means.
+/// `part of ROU-12` doesn't count: Linear links that merge and leaves the issue open.
 pub(crate) fn names(message: &str, id: &str) -> bool {
     let text = message.to_ascii_uppercase();
     let mark = id.to_ascii_uppercase();
@@ -415,7 +425,7 @@ pub(crate) fn names(message: &str, id: &str) -> bool {
         let before = text[..at].chars().next_back();
         let after = text[from..].chars().next();
         let word = |c: Option<char>| c.is_some_and(|c| c.is_ascii_alphanumeric() || c == '_');
-        if !word(before) && !word(after) {
+        if !word(before) && !word(after) && !partial(&text[..at]) {
             return true;
         }
     }
@@ -676,6 +686,17 @@ mod tests {
         }
         for no in ["ROU-123 Smooth ink", "XROU-12", "ROU-1 and ROU-2", "ROU12"] {
             assert!(!names(no, "ROU-12"), "{no}");
+        }
+        // A partial landing leaves the issue open, unless the message also names it plainly.
+        for no in ["feat: part of ROU-12 ink", "(Part  of rou-12) ink"] {
+            assert!(!names(no, "ROU-12"), "{no}");
+        }
+        for yes in [
+            "part of ROU-12\n\nCloses ROU-12",
+            "counterpart of ROU-12",
+            "end of ROU-12",
+        ] {
+            assert!(names(yes, "ROU-12"), "{yes}");
         }
     }
 

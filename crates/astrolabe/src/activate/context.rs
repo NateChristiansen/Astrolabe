@@ -1,8 +1,8 @@
 //! Effort loading and the text delivered to a session.
 use super::proof::{session_token, steps_unless_proven};
 use super::repos::{
-    Repos, common_dir, folder_remotes, in_notes, normalize_remote, notes_and_repos, repo_names,
-    session_repo,
+    Repos, common_dir, folder_remotes, in_notes, linear_team, normalize_remote, notes_and_repos,
+    repo_names, session_repo,
 };
 use super::routing::after_first_paragraph;
 use super::{now_ms, state_dir};
@@ -1053,6 +1053,10 @@ fn switch_record(
         notes.join(".handoffs").join(&effort.number).display(),
         std::path::MAIN_SEPARATOR
     );
+    // The load above already refused a missing or unreadable note.
+    let team = std::fs::read_to_string(notes.join(format!("knowledge/repos/{repo}.md")))
+        .ok()
+        .and_then(|text| linear_team(&text));
     let facts = Facts {
         number: &effort.number,
         title: &effort.title,
@@ -1062,7 +1066,7 @@ fn switch_record(
         repo: &repo,
         involvement: &effort.involvement,
         authority: &effort.authority,
-        issues: &issue_line(&effort.issues),
+        issues: &issue_line(&effort.issues, team.as_deref()),
         proof: &steps_unless_proven(session, &token, shells),
         // From the note as given: a new effort's isn't written yet when this is built.
         freshness: &freshness(
@@ -1404,8 +1408,10 @@ fn lead(role: Role, f: &Facts) -> String {
 /// The effort's issues and what closes each. A GitHub issue closes when its keyword reaches
 /// main, since the landing script pushes straight to main with no pull request. A Linear issue
 /// (an ID such as `ROU-12`) closes when a merge request with the ID in its title merges, so
-/// the ID goes in the landing commit's subject, which becomes that title.
-fn issue_line(issues: &[String]) -> String {
+/// the ID goes in the landing commit's subject, which becomes that title; `part of ROU-12`
+/// there links the issue and leaves it open. `team` is the Linear team the repo's note says
+/// tracks its work: an effort there with no Linear issue is told to get one.
+fn issue_line(issues: &[String], team: Option<&str>) -> String {
     let (linear, github): (Vec<&String>, Vec<&String>) = issues
         .iter()
         .partition(|n| crate::record::linear_id(n).is_some());
@@ -1422,9 +1428,14 @@ fn issue_line(issues: &[String]) -> String {
     if !linear.is_empty() {
         let ids: Vec<&str> = linear.iter().map(|n| n.as_str()).collect();
         lines += &format!(
-            "- issue: {}: this work answers it in Linear. The landing commit's subject names {}, because it becomes the merge request's title and Linear closes the issue when a merge request with its ID in the title merges; marking the effort done reports any main doesn't name.\n",
+            "- issue: {}: this work answers it in Linear. The landing commit's subject becomes the merge request's title, and Linear closes the issue when a merge request with its ID in the title merges. So the landing that finishes the work names {}, and one that leaves work open says `part of {}`, which keeps the issue open; marking the effort done reports any issue main names no other way.\n",
             ids.join(", "),
-            ids.join(" and ")
+            ids.join(" and "),
+            ids[0]
+        );
+    } else if let Some(team) = team {
+        lines += &format!(
+            "- issue: none in Linear, and this repo's work is tracked there, team {team}. Before the work starts, find its issue or file one the way the repo's guide says, then ask the owner to add `issue: {team}-<n>` to this effort's note.\n"
         );
     }
     lines
@@ -1550,6 +1561,13 @@ pub(super) fn fresh(cwd: &Path, provider: &str) -> String {
         false => offer,
     };
     let mut head = no_effort(&offer);
+    let team = here.iter().find_map(|name| {
+        let file = format!("knowledge/repos/{name}.md");
+        linear_team(&std::fs::read_to_string(notes.join(file)).ok()?)
+    });
+    if let Some(team) = team {
+        head += &format!("\n\n{}", tracked(&team));
+    }
     let mut parts = match owner_note(&notes, "owner") {
         Ok(part) => vec![part],
         Err(why) => {
@@ -1605,6 +1623,14 @@ pub(super) fn fresh(cwd: &Path, provider: &str) -> String {
 fn no_effort(offer: &str) -> String {
     format!(
         "Astrolabe is on for this machine, so the guard runs in this session. No effort is loaded, so no effort's settings apply. {offer} {LOAD_RULE}\n\n{RECORD_RULE}\n\n{GUARD_SCOPE} Loading or creating an effort proves it for this session; until then, claim no protection."
+    )
+}
+
+/// What a session with no effort is told in a repo whose note names a Linear team, so the
+/// effort it files carries its issue from the start.
+fn tracked(team: &str) -> String {
+    format!(
+        "This repo's work is tracked in Linear, team {team}. Before `astrolabe effort new`, find the work's issue or file one the way the repo's guide says, and pass it as `--issue {team}-<n>`."
     )
 }
 

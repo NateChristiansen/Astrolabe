@@ -85,7 +85,7 @@ When working in the notes checkout, a pull stashes hand edits around the rebase.
 Personal content lives in the notes checkout and is read at runtime:
 
 - `knowledge/owner.md` and `knowledge/voice.md`: preferences and writing style. New sessions receive the owner note and voice rules; effort activation adds the full voice note.
-- `knowledge/repos/<name>.md`: each repo's rules, delivered to every session in that repo.
+- `knowledge/repos/<name>.md`: each repo's rules, delivered to every session in that repo. Its `remote:` property matches checkouts to it, and an optional `linear:` property names the Linear team that tracks its work.
 - `knowledge/machines.md`: context delivered with an effort.
 - `efforts/<year>/<month>/NNNN-slug.md`: effort records, stored by creation date so status changes don't move files or break links.
 - `journal/<year>/<month>/<day>.md`: the owner's history, written by agents rather than generated from tool activity.

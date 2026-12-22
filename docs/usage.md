@@ -65,6 +65,16 @@ The agent registers the repo so Astrolabe can connect it with your efforts. Its 
 
 Keep conventions, build commands and implementation details in the repo's own files. Agents should check those files as they work; a project note can link to them.
 
+### Track a project in Linear
+
+If a project's work is tracked in Linear, add the team's key to the properties at the top of its note, `knowledge/repos/<name>.md`:
+
+```yaml
+linear: ROU
+```
+
+Agents starting in that project are then told to find or file the Linear issue before they file an effort, and to link it. An effort with no Linear issue says so when it loads.
+
 ## Update your preferences
 
 Ask an agent in your notes folder to help update how you want it to work:

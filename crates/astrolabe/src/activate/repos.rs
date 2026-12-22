@@ -190,6 +190,19 @@ pub(super) fn parse_remotes(file: &str, text: &str) -> Result<Vec<String>, Strin
     }
 }
 
+/// The Linear team key a repo note gives under `linear:`, as in `linear: ROU`: that repo's work
+/// is tracked in that team. Upper-cased; `None` without the property or with anything that
+/// isn't a team key.
+pub(super) fn linear_team(text: &str) -> Option<String> {
+    let text = text.replace("\r\n", "\n");
+    let (_, key) = frontmatter(&text)
+        .into_iter()
+        .find(|(k, _)| k == "linear")?;
+    // A key is what comes before the number in an issue's ID.
+    let id = crate::record::linear_id(&format!("{key}-1"))?;
+    id.strip_suffix("-1").map(str::to_owned)
+}
+
 /// `knowledge/repos/<name>.md`'s remotes. No note is no remotes.
 pub(crate) fn note_remotes(notes: &Path, name: &str) -> Result<Vec<String>, String> {
     let file = format!("knowledge/repos/{name}.md");
@@ -513,6 +526,22 @@ mod remote_tests {
             .into_iter()
             .find(|(k, _)| k == "remote")
             .map(|(_, v)| v)
+    }
+
+    #[test]
+    fn a_repo_note_names_its_linear_team() {
+        for yes in ["linear: ROU", "linear: rou", "linear: \"ROU\""] {
+            let note = format!("---\nremote: git@example.com:team/game.git\n{yes}\n---\n");
+            assert_eq!(super::linear_team(&note).as_deref(), Some("ROU"), "{yes}");
+        }
+        for no in ["linear:", "linear: ROU-12", "linear: my team", "other: ROU"] {
+            assert_eq!(
+                super::linear_team(&format!("---\n{no}\n---\n")),
+                None,
+                "{no}"
+            );
+        }
+        assert_eq!(super::linear_team("linear: ROU\n"), None);
     }
 
     #[test]

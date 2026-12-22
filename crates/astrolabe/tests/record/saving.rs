@@ -1040,7 +1040,8 @@ fn an_effort_for_a_linear_issue_says_to_name_it_and_reports_it_when_done() {
     assert!(ok, "{out}");
     assert!(
         out.contains("- issue: #5: this work answers it on GitHub.")
-            && out.contains("- issue: ROU-12, ROU-13: this work answers it in Linear. The landing commit's subject names ROU-12 and ROU-13"),
+            && out.contains("- issue: ROU-12, ROU-13: this work answers it in Linear.")
+            && out.contains("the landing that finishes the work names ROU-12 and ROU-13, and one that leaves work open says `part of ROU-12`"),
         "{out}"
     );
     assert!(
@@ -1048,10 +1049,21 @@ fn an_effort_for_a_linear_issue_says_to_name_it_and_reports_it_when_done() {
         "{}",
         mac.effort_text(1)
     );
-    // Main here, as last fetched, names ROU-12 in a squash's subject but not ROU-13.
+    // Main here, as last fetched, names ROU-12 in a squash's subject, and ROU-13 only as
+    // partly done, which Linear leaves open.
     git(
         &mac.demo,
         &["commit", "-q", "--allow-empty", "-m", "ROU-12 Smooth ink"],
+    );
+    git(
+        &mac.demo,
+        &[
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "feat: part of ROU-13 first strokes",
+        ],
     );
     git(
         &mac.demo,
@@ -1068,10 +1080,45 @@ fn an_effort_for_a_linear_issue_says_to_name_it_and_reports_it_when_done() {
     );
     assert!(
         out.contains(
-            "No commit on main here, as of the last fetch, names ROU-13, so Linear won't close it"
+            "No commit on main here, as of the last fetch, names ROU-13 (one that says `part of` it doesn't count), so Linear won't close it"
         ) && out.contains("No commit on main here, as of the last fetch, closes #5"),
         "{out}"
     );
+}
+
+#[test]
+fn a_repo_tracked_in_linear_asks_for_the_issue_before_and_after_filing() {
+    let world = World::new();
+    let mac = world.machine("mac");
+    let page = mac.notes.join("knowledge/repos/demo.md");
+    let text = std::fs::read_to_string(&page).unwrap();
+    let tracked = "This repo's work is tracked in Linear, team ROU.";
+    assert!(!mac.session_start("s1", "startup").contains(tracked));
+    write(&page, &text.replacen("---\n", "---\nlinear: rou\n", 1));
+    let start = mac.session_start("s2", "startup");
+    assert!(
+        start.contains(tracked) && start.contains("`--issue ROU-<n>`"),
+        "{start}"
+    );
+    // Filed without one, or with only a GitHub issue, the effort still says it has none there.
+    for (session, flag) in [("s2", ""), ("s3", " --issue 5")] {
+        let (out, ok) = mac.bash(
+            session,
+            &format!("astrolabe effort new --title \"Ink {session}\"{flag} <<'ASTROLABE'\ngoal\nASTROLABE\n"),
+        );
+        assert!(ok, "{out}");
+        assert!(
+            out.contains(
+                "- issue: none in Linear, and this repo's work is tracked there, team ROU."
+            ),
+            "{out}"
+        );
+    }
+    let (out, ok) = mac.bash(
+        "s4",
+        "astrolabe effort new --title \"Ink s4\" --issue ROU-9 <<'ASTROLABE'\ngoal\nASTROLABE\n",
+    );
+    assert!(ok && !out.contains("none in Linear"), "{out}");
 }
 
 #[test]
