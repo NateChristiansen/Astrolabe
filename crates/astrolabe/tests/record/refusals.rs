@@ -336,3 +336,20 @@ fn no_write_claims_a_sync_with_no_remote() {
         );
     }
 }
+
+/// An effort's inline `## Pieces` keeps its advice to save them from a file, which an
+/// effort takes; an initiative's page refuses both, and says so itself.
+#[test]
+fn an_effort_body_with_inline_pieces_is_sent_to_a_pieces_file() {
+    let (_world, mac) = bound();
+    let before = mac.log();
+    let (out, ok) = mac.bash(
+        "s1",
+        "astrolabe effort save <<'ASTROLABE'\nState.\n\n## Pieces\n- [ ] a\nASTROLABE\n",
+    );
+    assert!(
+        !ok && out.contains("separate checklist file") && out.contains("--pieces-file"),
+        "{out}"
+    );
+    assert_eq!(mac.log(), before, "a refusal writes nothing");
+}

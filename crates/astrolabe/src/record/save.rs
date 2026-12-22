@@ -125,8 +125,13 @@ impl<'a> SaveRequest<'a> {
             return Err("--reason goes with --status abandoned, where it's recorded under Decisions; for any other choice use --decision \"chose X over Y: reason\". Nothing was written".to_owned());
         }
         let (body, body_plan, body_marked) = split_plan(cmd.body.as_deref());
+        // An inline `## Pieces` gets the page's own refusal: the effort one sends the save to
+        // --pieces-file, which a page refuses too.
+        let body_pieces =
+            (body.as_deref()).is_some_and(|b| b.lines().any(|l| l.trim() == "## Pieces"));
         if page_binding
             && (pieces_file.is_some()
+                || body_pieces
                 || !ticks.is_empty()
                 || !unticks.is_empty()
                 || plan_file.is_some()

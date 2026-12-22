@@ -285,6 +285,16 @@ fn initiative_saves_refuse_forbidden_flags_and_stale_text() {
         "astrolabe effort save <<'ASTROLABE'\nState.\n\n## Plan\nSteps.\nASTROLABE\n",
     );
     assert!(!ok && out.contains("plan replacement"), "{out}");
+    // Inline pieces get the page's refusal, not the effort's advice to retry with a file.
+    let (out, ok) = mac.bash(
+        "lead",
+        "astrolabe effort save <<'ASTROLABE'\nState.\n\n## Pieces\n- [ ] a\nASTROLABE\n",
+    );
+    assert!(
+        !ok && out.contains("an initiative has no pieces") && !out.contains("--pieces-file"),
+        "{out}"
+    );
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
     write(&path, &format!("{original}\nExternal purpose change.\n"));
     let cmd = "astrolabe effort save <<'ASTROLABE'\nNew state.\nASTROLABE\n";
     let (out, ok) = mac.bash("lead", cmd);

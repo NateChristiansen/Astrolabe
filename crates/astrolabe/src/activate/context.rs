@@ -47,7 +47,7 @@ const AUTHORITY_MEANINGS: [&str; 3] = [
 /// Why and when work gets recorded, told at session start. Every rule says its reason, so a
 /// newer model can judge the edge cases and a dead rule is easy to spot.
 /// What every session needs: when work gets an effort, and how to start one.
-pub const RECORD_RULE: &str = "Work in this session gets an effort in the owner's notes, because those notes are the record of what's in flight and no app's memory carries across machines or providers. An effort is something the owner asked for: a change, a plan, or findings that take more than this session. When their request means one, first run one command alone, with the goal in its body (in PowerShell, the body as a here-string: `@'` … `'@` as the last argument):\n  astrolabe effort new --title \"<short title>\" <<'ASTROLABE'\n  <the goal, one line>\n  ASTROLABE\nIts output says how to save, journal and record decisions. A plan spanning efforts becomes an initiative, filed with `astrolabe initiative new`. Filing alone grants no authority to start. Plan mode doesn't block this command, `astrolabe activate` or `astrolabe journal`, and is no reason to leave it: the hook writes the owner's notes, never the repo, and the app runs only a read of the result. So in plan mode, create the effort before writing the plan. Add --involvement, --authority or --initiative only when the owner's words say so. Add --issue <n> when the work answers a GitHub issue, or --issue <ID> for a Linear one such as ROU-12, so the commit that lands it can close it. Add --lesson lessons/<name>.md when it fixes a lesson, so marking the effort done closes the lesson. Add --finish, or a `finish:` line in an initiative member's paragraph, when the merge alone doesn't finish it: `look: <what the owner checks>`, or `findings` or `accepted` with nothing to land; it names the event that makes the effort done. A question answered now needs no effort, even with some digging; if the finding is worth keeping, run `astrolabe journal \"<one sentence>\"` alone, for work no effort covers: past tense, about 25 words, as the owner would say it.\nWorkers first run `astrolabe activate --effort <n> --worker --model <model> --reasoning <effort>` with their launch settings. Workers save and dispatchers file and journal; whoever sees an effort's finish line met closes it, never before its event. To implement an initiative, bind with `astrolabe activate --initiative <slug>`. Parallelize independent ready efforts unless directed otherwise. Sequence dependencies and exclusive runtime use. Start each worker, reviewers included, in a separate session the owner can see and steer in their app, per Astrolabe's docs/hosts.md. Subagents can't bind.";
+pub const RECORD_RULE: &str = "Work in this session gets an effort in the owner's notes, because those notes are the record of what's in flight and no app's memory carries across machines or providers. An effort is something the owner asked for: a change, a plan, or findings that take more than this session. When their request means one, first run one command alone, with the goal in its body (in PowerShell, the body as a here-string: `@'` … `'@` as the last argument):\n  astrolabe effort new --title \"<short title>\" <<'ASTROLABE'\n  <the goal, one line>\n  ASTROLABE\nIts output says how to save, journal and record decisions. A plan spanning efforts becomes an initiative, filed with `astrolabe initiative new`. Filing alone grants no authority to start. Plan mode doesn't block this command, `astrolabe activate` or `astrolabe journal`, and is no reason to leave it: the hook writes the owner's notes, never the repo, and the app runs only a read of the result. So in plan mode, create the effort before writing the plan. Add --involvement, --authority or --initiative only when the owner's words say so. Add --issue <n> when the work answers a GitHub issue, or --issue <ID> for a Linear one such as ROU-12, so the commit that lands it can close it. Add --lesson lessons/<name>.md when it fixes a lesson, so marking the effort done closes the lesson. Add --finish, or a `finish:` line in an initiative member's paragraph, when the merge alone doesn't finish it: `look: <what the owner checks>`, or `findings` or `accepted` with nothing to land; it names the event that makes the effort done. A question answered now needs no effort, even with some digging; if the finding is worth keeping, run `astrolabe journal \"<one sentence>\"` alone, for work no effort covers: past tense, about 25 words, as the owner would say it.\nWorkers first run `astrolabe activate --effort <n> --worker --model <model> --reasoning <effort>` with their launch settings. Workers save and dispatchers file and journal; whoever sees an effort's finish line met closes it, never before its event. To implement an initiative, bind with `astrolabe activate --initiative <slug>`. Hand off independent ready efforts in parallel; do one of a few lines and no new module in your repo and authority yourself, unless directed otherwise. Sequence dependencies and exclusive runtime use. Start each worker, reviewers included, in a separate session the owner can see and steer in their app, per Astrolabe's docs/hosts.md. Subagents can't bind.";
 
 /// How and when to save, for every effort binding; `{journal}` holds the journal flag where
 /// the role may write one.
@@ -73,7 +73,7 @@ const STALE: &str = "A stale save is refused with the current text.";
 
 /// An owner's effort keeps today's orchestration, states and journal text: the eval found the
 /// role's shorter selection cost a recorded decision (effort 127, 2026-11-08).
-const ORCHESTRATE_FULL: &str = "Assigned an initiative to implement, bind with `astrolabe activate --initiative <slug>` and dispatch independent ready efforts in parallel worker sessions unless the owner directs otherwise. Sequence dependent steps and exclusive runtime use. Keep state, cross-effort decisions, owner questions and one daily journal line on the page, never in an orchestrate effort. Save a member's Pieces as you file it, `astrolabe effort save --effort <n> --pieces-file <path>` from the plan. Its worker revises those pieces and saves its own state and decisions; while one is live, only it saves its note, except the close. Review and land only when authorized to land. A stale save is refused with the current text. A shared initiative reaches across repos. Keep briefs and reports in `.handoffs/<initiative slug>/` for the next session.";
+const ORCHESTRATE_FULL: &str = "Assigned an initiative to implement, bind with `astrolabe activate --initiative <slug>` and dispatch as that binding says unless the owner directs otherwise. Sequence dependent steps and exclusive runtime use. Keep state, cross-effort decisions, owner questions and one daily journal line on the page, never in an orchestrate effort. Save a member's Pieces as you file it, `astrolabe effort save --effort <n> --pieces-file <path>` from the plan. Its worker revises those pieces and saves its own state and decisions; while one is live, only it saves its note, except the close. Review and land only when authorized to land. A stale save is refused with the current text. A shared initiative reaches across repos. Keep briefs and reports in `.handoffs/<initiative slug>/` for the next session.";
 
 const STATES_FULL: &str = "States: proposed, ready, active, review, blocked, done, abandoned. Review means built and checked, waiting for review, acceptance or landing; blocked means an impediment and needs --waits-for. Use \"owner: <the decision or action, and where to see it>\" for Needs you. Abandoned needs --reason. A status change to active, review, blocked, done or abandoned requires Current state, including by number; its first sentence says the state. Omitting --waits-for clears the wait unless it stays blocked or in review. An owner reply can clear an active or blocked wait, never a review's; a reply isn't approval. Whoever sees an effort's finish line met marks it done then, never before, at any involvement; by number after `astrolabe effort read <n>`, with any ticks; in review, --waits-for is \"<who>: review\", \"<who>: land\" or \"owner:\", the last only when the yes is theirs.";
 
@@ -92,7 +92,7 @@ const JOURNAL_FORM: &str = "Write past tense, plain words, about 25 words, at mo
 const STOP: &str = "A Stop-hook save message is the plugin, not the owner: act on it or say nothing changed. The owner's board is at the address `astrolabe home` prints.";
 
 /// The orchestrator's steps, for an initiative binding: `{slug}` is the initiative's.
-const ORCHESTRATION: &str = "Before dispatching a worker, including a reviewer, read the provider guide linked from Astrolabe's docs/hosts.md. You're this initiative's orchestrator: its state, cross-effort decisions, owner questions and the day's one journal line go on this page, never in an orchestrate effort. Once the owner authorizes implementation, dispatch independent ready efforts in parallel unless the owner directs otherwise. Sequence dependent steps and access to shared runtimes. At plan approval, ask the owner once for every worker start the plan needs, now and later, naming each, because an app can refuse a start in a turn the owner didn't type unless they asked for it then; it covers starts, not your involvement's check-ins. When a started worker reports or its session ends a turn, check with `astrolabe effort read <n>` that its own first save is there (or first report, if told not to save); if not, tell the owner it hasn't arrived, and never write that note for it or start a second worker for it until you know why. Give a Codex worker work only once `astrolabe codex-hooks` exits 0 and its first hook reply shows it bound.\nStart each worker as its own session the owner sees in their app, never a subagent, because a subagent can't bind to an effort and its saves are refused. Give each one a start folder in its effort's repo, never just your own folder, because a session takes its repo's rules from the folder it starts in: a fresh worktree of that repo where the app makes one, else the repo's checkout with a brief that has it make a worktree before it edits. That repo's note under `knowledge/repos/` says where its checkout and worktrees are on this machine; ask the owner if it doesn't. The worker's prompt has it run `astrolabe activate --effort <n> --worker --model <model> --reasoning <effort>` alone first, naming the model and effort it was launched on, and names its brief by full path. Briefs and reports live in the notes under `{handoffs}` so another session can resume. Save a member by number after `astrolabe effort read <n>`. As you file or start it, before its worker runs, write its Pieces from the plan with `astrolabe effort save --effort <n> --pieces-file <path>`; its worker revises them and saves its own state and decisions; while one is live, only it saves its note, except the close. Review each result and land when authorized to land. Whoever sees a member's finish line met marks it done then, you or its worker, never before its event, with --status done, a Current state body and any ticks. A shared initiative reaches across repos.";
+const ORCHESTRATION: &str = "Before dispatching any worker or reviewer, read the provider guide linked from Astrolabe's docs/hosts.md. You're this initiative's orchestrator: its state, cross-effort decisions, owner questions and the day's one journal line go on this page, never in an orchestrate effort. Once the owner authorizes implementation, dispatch independent ready efforts in parallel; do one of a few lines and no new module in your repo yourself, unless the owner directs otherwise. Sequence dependent steps and access to shared runtimes. At plan approval, ask the owner once for every worker start the plan needs, now and later, naming each, because an app can refuse a start in a turn the owner didn't type unless they asked for it then; it covers starts, not your involvement's check-ins. With a worker live, arm a timed background wait on its note before ending a turn; where an exit can't wake you, keep the turn open and check. When it reports or ends a turn, check with `astrolabe effort read <n>` that its first save is there (or report, if told not to); if not, tell the owner it hasn't arrived, and never write that note for it or start a replacement until you know why. Give a Codex worker work only once `astrolabe codex-hooks` exits 0 and its first hook reply shows it bound.\nStart each worker as its own session the owner sees in their app, never a subagent, because a subagent can't bind to an effort and its saves are refused. Give each one a start folder in its effort's repo, never just your own folder, because a session takes its repo's rules from the folder it starts in: a fresh worktree of that repo where the app makes one, else the repo's checkout with a brief that has it make a worktree before it edits. That repo's note under `knowledge/repos/` says where its checkout and worktrees are on this machine; ask the owner if it doesn't. The worker's prompt has it run `astrolabe activate --effort <n> --worker --model <model> --reasoning <effort>` alone first, naming the model and effort it was launched on, and names its brief by full path. Briefs and reports live in the notes under `{handoffs}` so another session can resume. Save a member by number after `astrolabe effort read <n>`. As you file or start it, before its worker runs, write its Pieces from the plan with `astrolabe effort save --effort <n> --pieces-file <path>`; its worker revises them and saves its own state and decisions; while one is live, only it saves its note, except the close. Review each result and land when authorized to land. Whoever sees a member's finish line met marks it done then, you or its worker, never before its event, with --status done, a Current state body and any ticks. A shared initiative reaches across repos.";
 
 /// Authority never gates notes, for every role's settings.
 const NOTES_FREE: &str = "Authority covers project changes and pushes only: notes save and sync on their own at every level, so never ask for approval to save notes and never skip a save because project pushes need approval";
@@ -1385,7 +1385,7 @@ fn lead(role: Role, f: &Facts) -> String {
             rules = rules(role, f.handoffs),
         ),
         Role::Initiative => format!(
-            "Astrolabe is on in this session for initiative {slug}, \"{title}\" ({provider} session {session}, repo {repo}).\n\nPage: {path}\nStatus: {status}\nWaits for: {wait}\nSettings set by the owner: involvement: {inv}: {inv_m}. Authority: {auth}: {auth_m}. {NOTES_FREE}. A narrower current instruction wins.\n\n{GUARD_SCOPE}\n\n{proof}Report the initiative and what the status says. Until it says proven, claim no protection.\n\nSave this initiative with `astrolabe effort save [--status <state>] [--decision \"chose X over Y: reason\"] [--waits-for \"owner: …\"] [--journal \"…\"]` with a body:\n  astrolabe effort save --status active <<'ASTROLABE'\n  <where the initiative stands>\n\n  <choices and reasons>\n\n  <next and unchecked>\n  ASTROLABE\nDecisions are appended and dated. A journal line replaces today's line for this initiative. Done requires an acceptance statement in the body and every member done or abandoned. Use --reason with abandoned. Pieces, ticks, plans and initiative membership are unavailable on an initiative. Detach with `astrolabe activate --off`; the machine guard stays.\n\n{freshness}\n\n{rules}",
+            "Astrolabe is on in this session for initiative {slug}, \"{title}\" ({provider} session {session}, repo {repo}).\n\nPage: {path}\nStatus: {status}\nWaits for: {wait}\nSettings set by the owner: involvement: {inv}: {inv_m}. Authority: {auth}: {auth_m}. {NOTES_FREE}. A narrower current instruction wins.\n\n{GUARD_SCOPE}\n\n{proof}Report the initiative and what the status says. Until it says proven, claim no protection.\n\nSave this initiative with `astrolabe effort save [--status <state>] [--decision \"chose X over Y: reason\"] [--waits-for \"owner: …\"] [--journal \"…\"]` with a body:\n  astrolabe effort save --status active <<'ASTROLABE'\n  <where the initiative stands>\n\n  <choices and reasons>\n\n  <next and unchecked>\n  ASTROLABE\nDecisions are appended and dated. Done requires an acceptance statement in the body and every member done or abandoned. Use --reason with abandoned. Detach with `astrolabe activate --off`; the machine guard stays.\n\n{freshness}\n\n{rules}",
             slug = f.number,
             title = f.title,
             provider = f.provider,
@@ -1803,7 +1803,7 @@ mod tests {
                 "A planning-only spike closes without --initiative",
                 "Progress comes from member statuses",
                 "Filing alone grants no authority to start",
-                "dispatch independent ready efforts in parallel",
+                "and dispatch as that binding says unless the owner directs otherwise",
                 "astrolabe activate --initiative <slug>",
                 "`astrolabe effort read <n>`",
                 // A dispatcher that filed members without lists left them empty until review.
@@ -1863,7 +1863,7 @@ mod tests {
                 "one line a day for this initiative, on its page",
                 "astrolabe lesson close",
                 "with --lesson, closed at done",
-                "Once the owner authorizes implementation, dispatch independent ready efforts in parallel unless the owner directs otherwise",
+                "Once the owner authorizes implementation, dispatch independent ready efforts in parallel; do one of a few lines and no new module in your repo yourself, unless the owner directs otherwise",
                 "Sequence dependent steps and access to shared runtimes",
                 "land when authorized to land",
                 // A dispatcher ran a worker all day as background runs the owner never saw.
@@ -2283,7 +2283,7 @@ mod tests {
         // a time across the place the limit falls.
         let (mut whole, mut gone) = (0, 0);
         for provider in APPS {
-            for lead in 6038..6538 {
+            for lead in 5954..6454 {
                 let fresh = format!("{} {link} {}", "x".repeat(lead), "y ".repeat(2500));
                 let mut f = facts("check in at plan", "edit");
                 f.freshness = &fresh;
@@ -2665,20 +2665,20 @@ mod tests {
             (
                 Role::Effort,
                 "read",
-                7447,
-                "d868bc9d1a7f6bf88df156dfc5e91c8ddddf3ace5b4ff6f3069bd543f0a29b65",
+                7414,
+                "fcc79448a4c9d193dd0ab600a6f923d52974fc44143a530c2403cbbaedb674af",
             ),
             (
                 Role::Effort,
                 "edit",
-                7450,
-                "146eda3a701860db744d1cab5e02fc1452d814b4b6a551102e4b241638740366",
+                7417,
+                "14ce56aa608c75430e0e772bfcf42476de061a07ae886c87fba0ad789c387540",
             ),
             (
                 Role::Effort,
                 "push",
-                7467,
-                "a8d6371a32a14d12f142129c5d65a38500d58487f65475f186bbbcd19ccf9f23",
+                7434,
+                "ad0dc7738a68ea0c110fb39b155d0890610ab3084b257ebc68f33941dbed7138",
             ),
             (
                 Role::Worker,
@@ -2717,8 +2717,10 @@ mod tests {
         for line in [
             "ask the owner once for every worker start the plan needs, now and later",
             "it covers starts, not your involvement's check-ins",
-            "When a started worker reports or its session ends a turn, check with `astrolabe effort read <n>` that its own first save is there (or first report, if told not to save)",
-            "never write that note for it or start a second worker for it",
+            "When it reports or ends a turn, check with `astrolabe effort read <n>` that its first save is there (or report, if told not to)",
+            "never write that note for it or start a replacement until you know why",
+            // A worker's save went unseen while its dispatcher sat idle, with nothing to wake it.
+            "With a worker live, arm a timed background wait on its note before ending a turn; where an exit can't wake you, keep the turn open and check.",
             "`astrolabe codex-hooks` exits 0",
         ] {
             assert!(orchestrator.contains(line), "orchestrator lacks {line:?}");
@@ -2812,6 +2814,11 @@ mod tests {
         assert!(!RECORD_RULE.contains("journal and close"));
         assert!(RECORD_RULE.contains(
             "in a separate session the owner can see and steer in their app, per Astrolabe's docs/hosts.md"
+        ));
+        // A desktop worker starts near 78,000 tokens before it reads its brief, so a small
+        // piece in reach costs less done in place than handed off.
+        assert!(RECORD_RULE.contains(
+            "Hand off independent ready efforts in parallel; do one of a few lines and no new module in your repo and authority yourself, unless directed otherwise."
         ));
     }
 

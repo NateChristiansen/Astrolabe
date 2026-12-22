@@ -293,13 +293,13 @@ fn a_binding_no_notice_fires_for_gets_the_bytes_main_gave_it() {
     let want = [
         (
             "an owner's effort in a lone checkout",
-            7458,
-            "6162af3d2338a1e3ad6de4a2775a29213d526f00fbd70bdc88fc52655b9f0152",
+            7425,
+            "2bcfd9dca9ec5ff595e8c9abeb45aaed624379a26232bb0e5340319057225512",
         ),
         (
             "that effort resumed",
-            7990,
-            "b11aafeaead2bf1dd068a1c61c4fed1ac404fb4632677f793e0224beed901e20",
+            7957,
+            "653b9eb48b26b0b6bb1c295676820dbecf53a29626e3dbb29aeac63ac1db3b68",
         ),
         (
             "a worker in a lone checkout",
@@ -308,13 +308,13 @@ fn a_binding_no_notice_fires_for_gets_the_bytes_main_gave_it() {
         ),
         (
             "an owner's effort in the notes",
-            7458,
-            "b9c130c78a69afdf3fd6c5862046168c8f9d06e1eeb31b0e230980f4a319ed6c",
+            7425,
+            "edbfc0e61ab4fbc8a8abfcb3389aae05d04dafce102746fa811e3f7608ce9676",
         ),
         (
             "an owner's effort in a worktree",
-            7458,
-            "28135258f129438dc06b6ad73e93891f8e562b35002693cb8bdba8e3a9950d05",
+            7425,
+            "fa4689f52bdc175415689e2f54107a8d554db68c820bd28fdf639e5d72b84696",
         ),
     ];
     let got: Vec<(&str, usize, &str)> = (got.iter())

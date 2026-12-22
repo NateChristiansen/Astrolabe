@@ -80,7 +80,7 @@ Check: the thread's session log gains a turn start after the launch turn's end. 
 
 ## 4. Watch for the turn end
 
-Watch for it from the moment step 3's turn starts, rather than checking at your own next turn: no message reaches you when a worker stops, and a blocked worker looks the same as a busy one until you look. Recheck the session log every few minutes with a short run of your own, such as a background wait the host tracks, never a foreground sleep. The worker's turn has ended when the log records a turn end after the queued turn's start.
+Watch the session log from the start of step 3’s turn. The worker’s turn has ended when the log records a turn end after the queued turn’s start. Before ending your own turn with the worker live, arm a timed background wait on its effort note that wakes you when the note changes or the timer expires. On waking, check the note and the session log. If the wait’s exit can’t wake you, keep your turn open and check both every few minutes. A worker told to skip saving can finish without changing its note.
 
 Then, right away, run `astrolabe effort read <n>`. Never tell the owner how far along the worker is from a guess, the brief or another session's relay: its progress comes from its effort and report. If the worker saved itself blocked, or asks a question, bring that to the owner in your next message, unless their approval already answers it; then queue the answer to the worker. Otherwise read its report and check the work itself before you report success, since a finished turn proves the turn ran, not that the work is right. Keep what you checked apart from what the worker claims.
 
