@@ -28,7 +28,7 @@ fn a_finding_with_no_effort_is_one_journal_line_and_a_worker_saves_only_its_effo
     let (out, ok) = mac.bash("s2", "astrolabe journal \"x\"");
     assert!(!ok && out.contains("--journal"), "{out}");
     // A worker binds to its own effort for context and the guard, saves that effort's
-    // record, and writes nothing else: the dispatcher files, journals and closes.
+    // record, and writes nothing else: the dispatcher files and journals.
     let (out, ok) = mac.bash(
         "w1",
         "astrolabe activate --effort 1 --worker --model opus --reasoning medium",
