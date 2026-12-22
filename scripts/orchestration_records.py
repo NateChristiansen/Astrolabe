@@ -55,7 +55,7 @@ FINISHED_SESSION = re.compile(rf'\((local_{UUID})\) finished a turn[^<]{{0,160}}
 FROM_SESSION = re.compile(rf'<cross-session-message from="(local_{UUID})"')
 TASK_ID = re.compile(r'running in background with ID: (\w+)')
 NOTICE_TASK = re.compile(r'<task-notification>\s*<task-id>(\w+)</task-id>')
-SEND_TOOLS = ('SendMessage', 'send_message', 'start_session')
+SEND_TOOLS = ('SendMessage', 'send_message', 'start_session', 'create_thread')
 # A tool call reading a background task's output names the task.
 TASK_REF = re.compile(r'tasks/(\w+)\.output|"(?:task_id|bash_id|shell_id)": "(\w+)"')
 TO_EFFORT = re.compile(r'^\s*(\d{3,4})\b')
@@ -410,6 +410,28 @@ def read_claude(root, since, until):
     return sessions
 
 
+# A string literal in a Codex script, with the key it's the value of, if any.
+JS_STRING = re.compile(r'''(?:(\w+)\s*:\s*)?(["'`])((?:\\.|(?!\2).)*)\2''', re.S)
+TEXT_KEYS = ('prompt', 'message', 'text', 'input', 'content')
+
+
+def own_commands(raw):
+    """The shell commands a Codex tool call runs itself: a shell call's command, or the
+    string literals a scripted call hands to exec_command or a helper. Not the text of a
+    prompt or message it sends."""
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return [text for key, _, text in JS_STRING.findall(raw) if key not in TEXT_KEYS]
+    if not isinstance(data, dict):
+        return []
+    command = data.get('cmd') or data.get('command') or ''
+    if isinstance(command, list):
+        # ["bash", "-lc", "astrolabe activate ..."]: the script is the last part.
+        command = command[-1] if command else ''
+    return [command] if isinstance(command, str) else []
+
+
 def rollout_lines(path):
     if path.endswith('.zst'):
         from compression import zstd
@@ -423,8 +445,12 @@ def read_codex(roots, since, until):
     """Codex sessions keyed by thread id; a record seen in two copies counts once."""
     sessions = {}
     seen = set()
-    files = sorted(os.path.join(folder, name) for root in roots for folder, _, names in os.walk(root)
-                   for name in names if name.endswith(('.jsonl', '.jsonl.zst')))
+    # By the rollout's name, which starts with the thread's start time, so a parent is read
+    # before a fork of it whichever folder each sits in; then by path.
+    files = sorted((os.path.join(folder, name) for root in roots for folder, _, names in os.walk(root)
+                    for name in names if name.endswith(('.jsonl', '.jsonl.zst'))),
+                   key=lambda path: (os.path.basename(path), path))
+    token_owner = {}
     for path in files:
         sid = None
         session = None
@@ -454,7 +480,12 @@ def read_codex(roots, since, until):
                 session = sessions.setdefault(sid, new_session(sid, 'codex'))
             if kind == 'event_msg' and typ == 'token_count':
                 total = (payload.get('info') or {}).get('total_token_usage')
-                if total and when < since:
+                first = token_owner.setdefault((entry['timestamp'], hash(line)), sid)
+                if total and first != sid and when < until:
+                    # A fork's copy of its parent's running total: its balance, not its use.
+                    opening = total
+                    session['forked_from'] = first
+                elif total and when < since:
                     opening = total
                 elif total and when < until:
                     last_total = total
@@ -490,8 +521,11 @@ def read_codex(roots, since, until):
                 session['times'].append(when)
                 raw = payload.get('arguments') or payload.get('input') or ''
                 raw = raw if isinstance(raw, str) else json.dumps(raw, sort_keys=True)
-                if re.search(r'astrolabe(?:\.exe)?\s+(?:activate|effort\s+new)\b', raw):
-                    pending[payload.get('call_id')] = '--worker' in raw
+                binds = [c for c in own_commands(raw) if SELF_ACTIVATE.match(c)]
+                # Only the call's own command can bind this session. Activate text inside a
+                # session start, a message or a shell that starts another agent is a launch.
+                if binds and not (payload.get('name') or '').endswith(SEND_TOOLS):
+                    pending[payload.get('call_id')] = any('--worker' in c for c in binds)
                 else:
                     for effort in launched(raw):
                         session['launches'].append((when, effort))
@@ -616,14 +650,21 @@ def live_count(activity, moment):
     return count
 
 
-def review_opened(saves, here):
-    """When the review that `here` belongs to began: the first review save after the last
-    save that wasn't review. None when the history starts in review, as it can when the
+def opening_save(saves, here):
+    """The save that opened the review `here` belongs to: the first review save after the
+    last save that wasn't review. None when the history starts in review, as it can when the
     lookback cuts it."""
-    before = [s for s in saves if s['time'] <= here['time'] and s['status'] != 'review']
-    if not before:
-        return None
-    return next(s['time'] for s in saves if s['time'] > before[-1]['time'] and s['status'] == 'review')
+    at = next(i for i, s in enumerate(saves) if s is here)
+    # Walk back by commit order, since two saves can share a second.
+    while at > 0 and saves[at - 1]['status'] == 'review':
+        at -= 1
+    return saves[at] if at > 0 else None
+
+
+def review_opened(saves, here):
+    """When the review that `here` belongs to began, or None when that isn't known."""
+    opening = opening_save(saves, here)
+    return opening['time'] if opening else None
 
 
 def measure(timeline, bodies, sessions, since, until):
@@ -779,10 +820,8 @@ def measure(timeline, bodies, sessions, since, until):
         for here, after in zip(saves, saves[1:]):
             if here['status'] != 'review' or here['time'] < since or after['status'] == 'review':
                 continue
-            # The span runs to the next save that leaves review.
-            close = next((s for s in saves if s['time'] > here['time'] and s['status'] != 'review'), None)
-            if close is None or close is not after:
-                continue
+            # The span runs to the next save, which leaves review.
+            close = after
             opened = review_opened(saves, here)
             if opened is None:
                 unknown_starts += 1
@@ -792,6 +831,10 @@ def measure(timeline, bodies, sessions, since, until):
             asked = control = None
             middle = opened + (close['time'] - opened) / 2
             holders = dispatcher_at(number, inits, worker_ids, opened)
+            if RULE['dispatcher'] == 'record' and not holders and not inits:
+                # A standalone review is held by the session that saved it into review.
+                opening = opening_save(saves, here)
+                holders = [opening['session']] if opening['session'] else []
             if RULE['dispatcher'] == 'any' and not holders:
                 holders = sorted(x['id'] for x in sessions.values() if number in x['efforts'])
             for did in holders:

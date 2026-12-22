@@ -103,6 +103,11 @@ W1, W2, W3 = ('bbbbbbbb-0000-4000-8000-000000000001', 'cccccccc-0000-4000-8000-0
               'dddddddd-0000-4000-8000-000000000003')
 FORK = 'aaaaaaaa-0000-4000-8000-00000000000f'  # sorts ahead of the worker it copies
 W4 = 'eeeeeeee-0000-4000-8000-000000000004'
+D3 = '33333333-0000-4000-8000-000000000003'  # a Codex dispatcher
+CODEX_FORK = 'ffffffff-0000-4000-8000-00000000000f'
+SOLO = '44444444-0000-4000-8000-000000000004'  # a standalone effort's own session
+# Fixture files get a fixed time inside the window, whatever the runner's clock says.
+STAMP = dt.datetime(2026, 12, 2, 12, 0, tzinfo=dt.timezone.utc).timestamp()
 L1, L2 = 'local_' + W1[:-1] + '9', 'local_' + W2[:-1] + '9'
 
 
@@ -129,17 +134,19 @@ class Transcript:
         if result is not None:
             self.record('user', clock, [{'type': 'tool_result', 'tool_use_id': tid, 'content': result}])
 
-    def bind(self, clock, effort=None, initiative=None):
-        flag = f'--effort {effort} --worker' if effort else f'--initiative {initiative}'
+    def bind(self, clock, effort=None, initiative=None, worker=True):
+        flag = (f'--effort {effort}' + (' --worker' if worker else '')) if effort else f'--initiative {initiative}'
         what = f'effort {effort}' if effort else f'initiative {initiative}'
         self.tool(clock, 'Bash', {'command': f'astrolabe activate {flag}'},
                   f'Astrolabe is on in this session for {what}.')
 
     def write(self, folder):
         os.makedirs(folder, exist_ok=True)
-        with open(os.path.join(folder, self.sid + '.jsonl'), 'w') as out:
+        path = os.path.join(folder, self.sid + '.jsonl')
+        with open(path, 'w', encoding='utf-8') as out:
             for entry in self.lines:
                 out.write(json.dumps(entry, separators=(',', ':')) + '\n')
+        os.utime(path, (STAMP, STAMP))
 
 
 def finished(local, sid):
@@ -149,7 +156,8 @@ def finished(local, sid):
 
 def build(root):
     """A frozen folder: two launchers on one initiative with a handover, concurrent workers,
-    a resumed copy of one worker, a Codex thread spanning both ends of the window, and a
+    a resumed copy of one worker, a Codex thread spanning both ends of the window and a
+    fork of it, a Codex dispatcher, a standalone review, two saves in one second, and a
     save after the cutoff."""
     notes = os.path.join(root, 'notes.git')
     os.makedirs(notes)
@@ -167,12 +175,21 @@ def build(root):
         (t('12:05'), 105, 'active', '', 'init-a', '', 'worker bound'),
         (t('13:00'), 102, 'done', '', 'init-a', D1, 'done'),
         (t('14:05'), 106, 'active', '', 'init-b', '', 'worker bound'),
+        (t('10:00'), 110, 'active', '', '', SOLO, 'active'),
+        (t('10:30'), 110, 'review', 'owner: look', '', SOLO, 'review'),
+        (t('13:30'), 110, 'done', '', '', SOLO, 'done'),
+        (t('15:00'), 111, 'active', '', '', '', 'active'),
+        (t('15:00'), 111, 'review', 'owner: look', '', '', 'review'),  # the same second
+        (t('19:00'), 111, 'done', '', '', '', 'done'),
+        (t('15:10'), 107, 'active', '', 'init-c', '', 'worker bound'),
+        (t('15:10'), 108, 'active', '', 'init-c', '', 'worker bound'),
+        (t('15:10'), 112, 'active', '', 'init-c', '', 'worker bound'),
         (t('09:00', day=4), 101, 'done', '', 'init-a', D1, 'done'),  # after the cutoff
     ]
     for clock, effort, status, wait, initiative, session, subject in saves:
         path = os.path.join(notes, f'efforts/2026/12-December/0{effort}-e.md')
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, 'w') as note:
+        with open(path, 'w', encoding='utf-8') as note:
             note.write(f'---\nstatus: {status}\nwaits_for: "{wait}"\ninitiative: {initiative}\n'
                        f'session: {session}\nsaved_by: mac · claude\nrepo: repo-{effort % 2}\n---\n# e\n')
         env = dict(os.environ, GIT_AUTHOR_DATE=clock, GIT_COMMITTER_DATE=clock)
@@ -215,7 +232,10 @@ def build(root):
     fork = Transcript(FORK)
     fork.lines = [dict(entry) for entry in w1.lines]
     fork.record('assistant', t('11:30'), [{'type': 'text', 'text': 'resumed'}], usage=True)
-    for transcript in (d1, d2, w1, w2, w3, fork):
+    solo = Transcript(SOLO)
+    solo.bind(t('09:59'), effort=110, worker=False)
+    solo.record('user', t('13:15'), 'That looks right to me, mark it done when you are ready.')
+    for transcript in (d1, d2, w1, w2, w3, fork, solo):
         transcript.write(projects)
 
     codex = os.path.join(root, 'codex-sessions', '2026', '12', '02')
@@ -236,8 +256,41 @@ def build(root):
         tokens(t('10:20'), 20),
         tokens('2026-12-03T05:00:00.000Z', 80),
     ]
-    with open(os.path.join(codex, f'rollout-2026-12-02T10-00-00-{W4}.jsonl'), 'w') as out:
+    with open(os.path.join(codex, f'rollout-2026-12-02T10-00-00-{W4}.jsonl'), 'w', encoding='utf-8') as out:
         for line in lines:
+            out.write(json.dumps(line) + '\n')
+    # A fork of W4 copies its records, running totals included, and adds nothing.
+    fork_lines = [{'timestamp': t('11:00'), 'type': 'session_meta', 'payload': {'id': CODEX_FORK, 'source': 'exec'}}]
+    with open(os.path.join(codex, f'rollout-2026-12-02T11-00-00-{CODEX_FORK}.jsonl'), 'w', encoding='utf-8') as out:
+        for line in fork_lines + lines[1:]:
+            out.write(json.dumps(line) + '\n')
+
+    def call(clock, name, data, output=None):
+        found = [{'timestamp': t(clock), 'type': 'response_item', 'payload': {
+            'type': 'function_call', 'name': name, 'call_id': f'c-{clock}', 'arguments': json.dumps(data)}}]
+        if output:
+            found.append({'timestamp': t(clock), 'type': 'response_item', 'payload': {
+                'type': 'function_call_output', 'call_id': f'c-{clock}', 'output': output}})
+        return found
+    # The Codex dispatcher binds itself, then launches 107 through a session start and 108 through a shell.
+    dispatcher = [{'timestamp': t('14:50'), 'type': 'session_meta', 'payload': {'id': D3, 'source': 'exec'}}]
+    # Codex runs its commands from a script: the bind is the script's own exec_command.
+    dispatcher += [{'timestamp': t('14:51'), 'type': 'response_item', 'payload': {
+        'type': 'custom_tool_call', 'name': 'exec', 'call_id': 'c-bind',
+        'input': 'const r=await tools.exec_command({cmd:"astrolabe activate --initiative init-c"}); text(r)'}},
+        {'timestamp': t('14:51'), 'type': 'response_item', 'payload': {
+            'type': 'custom_tool_call_output', 'call_id': 'c-bind',
+            'output': 'Astrolabe is on in this session for initiative init-c.'}}]
+    # A scripted session start whose prompt carries the worker's activate line is a launch.
+    dispatcher += [{'timestamp': t('15:01'), 'type': 'response_item', 'payload': {
+        'type': 'custom_tool_call', 'name': 'exec', 'call_id': 'c-start',
+        'input': 'await tools.create_thread({prompt:"Run astrolabe activate --effort 112 --worker"})'}}]
+    dispatcher += call('15:00', 'start_session',
+                       {'prompt': 'Run astrolabe activate --effort 107 --worker, then read the brief.'}, 'started')
+    dispatcher += call('15:05', 'exec_command',
+                       {'cmd': 'codex exec "Run astrolabe activate --effort 108 --worker, then read the brief."'})
+    with open(os.path.join(codex, f'rollout-2026-12-02T14-50-00-{D3}.jsonl'), 'w', encoding='utf-8') as out:
+        for line in dispatcher:
             out.write(json.dumps(line) + '\n')
 
 
@@ -299,6 +352,27 @@ class WholeRun(unittest.TestCase):
     def test_codex_tokens_are_the_window_only(self):
         # Defect: the last running total anywhere counted, opening balance included.
         self.assertEqual(self.effort(104)['tokens']['fresh'], 15)
+
+    def test_a_codex_fork_adds_no_tokens_of_its_own(self):
+        # Defect: a fork's copy of its parent's running total counted in both threads.
+        self.assertEqual(self.out['record']['shared_tokens']['unbound']['total'], 0)
+
+    def test_a_codex_dispatcher_launches_through_a_session_start_and_a_shell(self):
+        # Defect: activate text inside a launch prompt was read as the dispatcher binding itself.
+        for number in (107, 108, 112):
+            self.assertEqual((self.effort(number)['shape'], self.effort(number)['batch']),
+                             ('independent', D3[:8] + '#1'))
+
+    def test_a_standalone_review_is_held_by_its_own_session(self):
+        # Defect: with no dispatcher, the owner test came back unknown for every standalone review.
+        review = self.effort(110)['long_reviews'][0]
+        self.assertEqual((review['dispatchers'], review['owner_message_hour_before'],
+                          review['owner_message_hour_before_middle']), ([SOLO], True, False))
+
+    def test_two_saves_in_one_second_open_the_review(self):
+        # Defect: active and review saved in the same second raised StopIteration.
+        review = self.effort(111)['long_reviews'][0]
+        self.assertEqual((review['hours'], review['owner_message_hour_before']), (4.0, None))
 
     def test_a_history_that_starts_in_review_is_counted_as_unknown(self):
         self.assertEqual(self.effort(103)['review_start_unknown'], 1)
