@@ -525,7 +525,7 @@ fn a_launch_denial_says_what_to_add_and_asks_no_one() {
         (
             START,
             json!({"initiation": "user_asked", "title": "t", "prompt": "p"}),
-            "claude-opus-5-5",
+            "claude-opus-5-6",
         ),
     ] {
         let input =
