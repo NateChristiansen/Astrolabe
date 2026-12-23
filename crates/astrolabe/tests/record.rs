@@ -686,6 +686,8 @@ mod gates;
 mod handoffs;
 #[path = "record/home.rs"]
 mod home;
+#[path = "record/inbox.rs"]
+mod inbox;
 #[path = "record/initiatives.rs"]
 mod initiatives;
 #[path = "record/integrating.rs"]

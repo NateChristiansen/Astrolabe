@@ -380,6 +380,17 @@ impl Notes {
         crate::worktree::git_as(crate::deadline::Git::Notes, &self.root, &args)
     }
 
+    /// A board query outside a hook uses pipes. The write path keeps Git output
+    /// in state files and cleans up older ones, which even a read would otherwise do.
+    /// Inside a hook preserve its usual deadline and child process bookkeeping.
+    pub(crate) fn read_git(&self, args: &[&str]) -> Result<String, String> {
+        if crate::deadline::in_hook() {
+            return self.git(args);
+        }
+        let args: Vec<&OsStr> = args.iter().map(AsRef::as_ref).collect();
+        crate::worktree::git(&self.root, &args)
+    }
+
     /// Why the checkout can't take a pull or a write as it stands, if it can't: it's
     /// partway through a rebase, or off its branch. Either is the owner's to put right,
     /// so nothing is fetched, rebased or written over it. An error when that couldn't be

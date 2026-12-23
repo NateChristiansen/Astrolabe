@@ -578,7 +578,7 @@ impl Notes {
     pub(crate) fn unseen(&self) -> Vec<String> {
         let mark = format!("^{}:", super::merge::UNSEEN);
         let section = format!("^## {}", super::merge::UNMERGED);
-        self.git(&[
+        self.read_git(&[
             "grep",
             "-l",
             "-e",
@@ -606,10 +606,15 @@ impl Notes {
     }
 
     fn sync_record(&self) -> Value {
-        std::fs::read(self.state.join(SYNC))
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_else(|| json!({}))
+        self.read_sync_record().unwrap_or_else(|_| json!({}))
+    }
+
+    fn read_sync_record(&self) -> Result<Value, String> {
+        match std::fs::read(self.state.join(SYNC)) {
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(json!({})),
+            Err(e) => Err(e.to_string()),
+        }
     }
 
     /// After a pull: day files a union merge left with two lines for one effort are tidied
@@ -710,15 +715,56 @@ impl Notes {
 
     /// Commits not on origin, so a session can say what's unpublished.
     pub fn unpublished(&self) -> usize {
-        self.git(&["rev-list", "--count", "@{upstream}..HEAD"])
+        self.read_git(&["rev-list", "--count", "@{upstream}..HEAD"])
             .ok()
             .and_then(|n| n.trim().parse().ok())
             .unwrap_or(0)
     }
 
+    /// A fetch can fail with nothing to push, or succeed without the subsequent
+    /// rebase. The inbox reports both without contacting the remote.
+    pub(crate) fn inbox_warnings(&self) -> Vec<String> {
+        let mut lines = Vec::new();
+        let mut record = self.read_sync_record().unwrap_or_else(|why| {
+            lines.push(format!("Couldn't read the notes sync record ({why})."));
+            json!({})
+        });
+        // Report failures even when there are no unpublished commits. Leave the
+        // count to the usual warnings, without repeating the same reason there.
+        for (key, step) in [("offline", "pull"), ("push-failed", "push")] {
+            if let Some(failure) = record.as_object_mut().and_then(|r| r.remove(key)) {
+                let why = failure["why"]
+                    .as_str()
+                    .and_then(|s| s.lines().next())
+                    .unwrap_or("unknown cause");
+                lines.push(format!("Notes sync recorded a failed {step} ({why})."));
+            }
+        }
+        match self.read_git(&["rev-list", "--count", "HEAD..@{upstream}"]) {
+            Ok(n) if n.trim() != "0" => lines.push(format!(
+                "This copy is missing {} known upstream commit(s).",
+                n.trim()
+            )),
+            Ok(_) => {}
+            Err(_)
+                if self
+                    .read_git(&["remote"])
+                    .is_ok_and(|r| r.trim().is_empty()) => {}
+            Err(why) => lines.push(format!(
+                "Couldn't compare the notes with their upstream ({}).",
+                why.lines().next().unwrap_or("unknown cause")
+            )),
+        }
+        lines.extend(self.warnings_from(&record));
+        lines
+    }
+
     /// Trouble a session should hear about, in a line each; empty when all is well.
     pub fn warnings(&self) -> Vec<String> {
-        let record = self.sync_record();
+        self.warnings_from(&self.sync_record())
+    }
+
+    fn warnings_from(&self, record: &Value) -> Vec<String> {
         let mut lines = Vec::new();
         if let Some(d) = record.get("diverged") {
             lines.push(format!(

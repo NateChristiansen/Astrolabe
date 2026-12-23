@@ -5,6 +5,7 @@
 
 use crate::notes::{self, Notes};
 use std::path::PathBuf;
+mod inbox;
 mod markdown;
 mod nav;
 mod render;
@@ -12,6 +13,7 @@ mod search;
 mod server;
 mod settings;
 
+pub use inbox::{inbox, render_inbox};
 pub use render::render;
 pub use server::{HANDOVER_FLAG, HANDOVER_WAIT, ensure_serving, hold, listen, preview, serve};
 pub use settings::{Look, Palette, SERVE_PORT, Theme, look, port, set_look, set_port, url};

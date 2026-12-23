@@ -551,6 +551,7 @@ mod tests {
             &["hook", "PreToolUse", "--if-active"],
             &["home", "--serve"],
             &["home", "--preview"],
+            &["inbox"],
             &["home", crate::home::HANDOVER_FLAG, "4747"],
             &["effort", "save"],
             &["activate", "--status"],

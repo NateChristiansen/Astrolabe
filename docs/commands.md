@@ -126,6 +126,16 @@ the page is showing older content until the next change or reconnect loads it.
 "$HOME/.local/bin/astrolabe" home --open --theme dark
 ```
 
+### `inbox`
+
+Print the open requests in this machine's notes. The command takes no arguments. It reads the board data without starting a server, fetching updates, writing files or calling an agent.
+
+- Notes warnings come first, including recorded pull and push failures and commits known to be missing locally. A recorded failure can outlast a successful pull until the next successful push. An empty list only describes the local copy.
+- **Needs you** combines open efforts and initiative pages with an `owner:` wait, newest save first. The request links to its note. A later save can keep an older request, so the time and agent identify the last save. A missing time sorts last.
+- **Reviews to check** lists reviews whose wait names neither review nor landing, and those the board flags as already merged. An explicit request for you stays under **Needs you**. Work blocked on an agent is outside this list.
+
+Running `astrolabe inbox` in a terminal leaves all waits alone. In a bound conversation, [a reply can clear a request](#save-an-effort) before the command runs.
+
 ### `efforts [--repo <name>] [--all] [--json]`
 
 Print board data as JSON. By default, effort rows exclude `done` and `abandoned`; `--all` includes them. `--repo` filters effort rows only. `--json` is accepted and changes nothing, as the output is JSON either way. Any other argument, or a `--repo` with no name, is refused.

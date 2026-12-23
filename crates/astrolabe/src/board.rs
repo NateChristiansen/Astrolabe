@@ -202,8 +202,16 @@ pub fn review_wait(wait: &str) -> ReviewWait {
 
 /// The same rows from a checkout already in hand: what the board is drawn from.
 pub fn rows_in(notes: &Notes, repo: Option<&str>, all: bool) -> BoardData {
+    rows_with_warnings(notes, repo, all, notes.warnings())
+}
+
+pub(crate) fn rows_with_warnings(
+    notes: &Notes,
+    repo: Option<&str>,
+    all: bool,
+    mut warnings: Vec<String>,
+) -> BoardData {
     let mut rows = Vec::new();
-    let mut warnings = notes.warnings();
     let pages = crate::effort::initiative_catalog(&notes.root).unwrap_or_else(|error| {
         warnings.push(error);
         Vec::new()
@@ -339,6 +347,7 @@ pub fn rows_in(notes: &Notes, repo: Option<&str>, all: bool) -> BoardData {
                 .or_else(|| file.purpose()),
             next: file.last_paragraph().map(str::to_owned),
             updated: file.prop("updated").map(str::to_owned),
+            saved_by: file.prop("saved_by").map(str::to_owned),
             ..Default::default()
         };
         if needs_owner {
@@ -389,7 +398,8 @@ pub fn rows_in(notes: &Notes, repo: Option<&str>, all: bool) -> BoardData {
 /// checkout marks nothing.
 fn uncommitted_pages(notes: &Notes) -> std::collections::BTreeSet<String> {
     let status = notes
-        .git(&[
+        .read_git(&[
+            "--no-optional-locks",
             "status",
             "--porcelain",
             "-z",
