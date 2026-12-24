@@ -242,10 +242,13 @@ fn a_clean_up_cut_short_is_finished_and_never_over_newer_text() {
     let put = |name: &str, text: &str| write(&mac.notes.join(format!("knowledge/{name}.md")), text);
     let dir = mac.notes.join(".git/rebase-merge");
     // Stashed and undone, the clean-up's own record written, and git's folder half gone.
+    let made = std::cell::Cell::new(0);
     let cut_short = || {
         put("a", "by hand\n");
         put("b", "by hand\n");
-        let id = git(&mac.notes, &["stash", "create", "autostash"]);
+        // Two alike made in one second would be the same commit, and listed once.
+        let nth = format!("autostash {}", made.replace(made.get() + 1));
+        let id = git(&mac.notes, &["stash", "create", &nth]);
         git(
             &mac.notes,
             &["stash", "store", "-m", "autostash", id.trim()],
