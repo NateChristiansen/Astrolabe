@@ -234,7 +234,7 @@ fn an_effort_with_no_initiative_carries_the_folders_named_for_its_number() {
 /// file this save committed, which `rebase --autostash` doesn't keep, including a copy that
 /// differs only in line endings; and a copy with other text being discarded.
 #[test]
-fn an_identical_untracked_copy_on_the_other_machine_gives_way_and_a_different_one_is_named() {
+fn an_identical_untracked_copy_on_the_other_machine_gives_way_and_a_different_one_is_set_aside() {
     let world = World::new();
     let mac = world.machine("mac");
     let pc = world.machine("pc");
@@ -269,28 +269,54 @@ fn an_identical_untracked_copy_on_the_other_machine_gives_way_and_a_different_on
     );
     assert!(mac.sync().1);
     let (out, ok) = pc.sync();
-    assert!(
-        !ok && out.contains("nothing was pulled")
-            && out.contains(".handoffs/quill/1-report.md")
-            && !out.contains("1-brief.md")
-            && out.contains("astrolabe notes sync"),
-        "{out}"
-    );
+    assert!(ok, "{out}");
+    let aside = ".handoffs/quill/1-report.pc-copy.md";
     let (status, _) = pc.run(&pc.notes, &["notes", "status"], "");
-    assert!(status.contains(".handoffs/quill/1-report.md"), "{status}");
+    assert!(
+        status.contains(aside) && !status.contains("1-brief"),
+        "{status}"
+    );
     assert_eq!(
-        std::fs::read_to_string(pc.notes.join(".handoffs/quill/1-report.md")).unwrap(),
+        std::fs::read_to_string(pc.notes.join(aside)).unwrap(),
         "# Report, the PC's\n",
         "a copy that differs is never discarded"
     );
-    // Moved aside, the next sync goes through and the identical copy is the pulled one.
-    std::fs::rename(
-        pc.notes.join(".handoffs/quill/1-report.md"),
-        pc.notes.join(".handoffs/quill/1-report-pc.md"),
-    )
-    .unwrap();
+    // The same clash again never writes over the copy already set aside.
+    write(&mac.notes.join(".handoffs/quill/1-more.md"), "mac\n");
+    write(&pc.notes.join(".handoffs/quill/1-more.md"), "pc\n");
+    write(
+        &pc.notes.join(".handoffs/quill/1-more.pc-copy.md"),
+        "earlier\n",
+    );
+    // Elsewhere a second copy would read as another record, so that stays the owner's call.
+    write(&mac.notes.join("lessons/clash.md"), "mac\n");
+    assert!(
+        mac.bash(
+            "s1",
+            "astrolabe effort save --decision \"chose two files over one: both last\""
+        )
+        .1
+    );
+    assert!(mac.sync().1);
+    write(&pc.notes.join("lessons/clash.md"), "pc\n");
+    let (out, ok) = pc.sync();
+    assert!(
+        !ok && out.contains("nothing was pulled") && out.contains("lessons/clash.md"),
+        "{out}"
+    );
+    assert!(
+        !pc.notes
+            .join(".handoffs/quill/1-more.pc-copy-2.md")
+            .exists()
+    );
+    std::fs::remove_file(pc.notes.join("lessons/clash.md")).unwrap();
     let (out, ok) = pc.sync();
     assert!(ok, "{out}");
+    let quill =
+        |name: &str| std::fs::read_to_string(pc.notes.join(".handoffs/quill").join(name)).unwrap();
+    assert_eq!(quill("1-more.md"), "mac\n");
+    assert_eq!(quill("1-more.pc-copy.md"), "earlier\n");
+    assert_eq!(quill("1-more.pc-copy-2.md"), "pc\n");
     let tracked = git(&pc.notes, &["ls-files", ".handoffs"]);
     assert!(
         tracked.contains("1-brief.md") && tracked.contains("1-report.md"),
@@ -300,7 +326,6 @@ fn an_identical_untracked_copy_on_the_other_machine_gives_way_and_a_different_on
         std::fs::read_to_string(pc.notes.join(".handoffs/quill/1-report.md")).unwrap(),
         "# Report\n"
     );
-    assert!(pc.notes.join(".handoffs/quill/1-report-pc.md").exists());
     assert!(pc.notes.join(".handoffs/quill/2-draft.md").exists());
 }
 

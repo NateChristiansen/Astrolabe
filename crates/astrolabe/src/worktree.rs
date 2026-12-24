@@ -31,6 +31,10 @@ pub(crate) fn git_as(kind: Git, cwd: &Path, args: &[&std::ffi::OsStr]) -> Output
 pub(crate) struct Failed {
     pub(crate) why: String,
     pub(crate) code: Option<i32>,
+    /// What it printed on its other stream before it failed.
+    pub(crate) out: String,
+    /// Whether it was started and then ended at its time limit.
+    pub(crate) stopped: bool,
 }
 
 /// The same as `git_as`, keeping the exit status of a call that failed.
@@ -184,7 +188,12 @@ fn no_upkeep(command: &mut Command) {
 }
 
 fn run_git(kind: Git, command: &mut Command, cwd: &Path) -> Result<Vec<u8>, Failed> {
-    let unrun = |why: String| Failed { why, code: None };
+    let unrun = |why: String| Failed {
+        why,
+        code: None,
+        out: String::new(),
+        stopped: false,
+    };
     let verb = verb(command);
     crate::deadline::stall(&verb);
     let run = crate::deadline::git_run(kind);
@@ -213,10 +222,13 @@ fn run_git(kind: Git, command: &mut Command, cwd: &Path) -> Result<Vec<u8>, Fail
     };
     match ran {
         Err(error) => Err(unrun(format!("git could not start: {error}"))),
-        Ok(Ran::Stopped) => Err(unrun(match run {
-            Run::Within(limit) => limit.stopped(&verb),
-            _ => format!("git {verb} was stopped"),
-        })),
+        Ok(Ran::Stopped) => Err(Failed {
+            stopped: true,
+            ..unrun(match run {
+                Run::Within(limit) => limit.stopped(&verb),
+                _ => format!("git {verb} was stopped"),
+            })
+        }),
         Ok(Ran::CutOff) => Err(unrun(format!(
             "git {verb} ended but its output was cut off: something it started kept the output open"
         ))),
@@ -224,6 +236,8 @@ fn run_git(kind: Git, command: &mut Command, cwd: &Path) -> Result<Vec<u8>, Fail
         Ok(Ran::Finished(done)) => Err(Failed {
             why: String::from_utf8_lossy(&done.stderr).trim().to_owned(),
             code: done.status.code(),
+            out: String::from_utf8_lossy(&done.stdout).trim().to_owned(),
+            stopped: false,
         }),
     }
 }

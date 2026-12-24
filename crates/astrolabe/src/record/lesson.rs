@@ -367,7 +367,8 @@ fn close_inner(
         };
         notes.apply(&op)?;
     }
-    drop(held);
+    // The notes stay held until the reply is stored: let go here, the sync just asked for
+    // took them, and a close that had landed was answered as one that wrote nothing.
     let sync = if matches!(&pulled, Pull::Offline(why) if why == "no remote") {
         "sync unavailable: no remote configured"
     } else if notes.spawn_sync() {
@@ -380,8 +381,8 @@ fn close_inner(
     if matches!(pulled, Pull::Diverged(_)) {
         text += ". Notes diverged from origin; resolve in the notes checkout when you can.";
     }
-    let _held = notes.lock()?;
     crate::application::finish(&notes, key, &text);
+    drop(held);
     Ok(text)
 }
 

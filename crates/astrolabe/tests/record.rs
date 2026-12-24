@@ -711,5 +711,7 @@ mod synchronization;
 
 #[path = "record/replying.rs"]
 mod replying;
+#[path = "record/unsticking.rs"]
+mod unsticking;
 #[path = "record/waiting.rs"]
 mod waiting;

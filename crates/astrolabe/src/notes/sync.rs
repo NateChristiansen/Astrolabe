@@ -1,4 +1,5 @@
 //! Git synchronization, retry backoff and published status.
+use super::unstick::{SET_ASIDE, SET_ASIDE_SAID_MS};
 use super::{
     ASKED, BACKOFF_MS, Notes, Op, Pull, SYNC, Unfit, hash, md_files, now_ms, tidy_journal,
     write_text,
@@ -17,10 +18,21 @@ const OWN_REBASE: &str = "own-rebase";
 
 /// The file this program leaves in git's rebase folder for a rebase it started and is
 /// aborting. Git removes the folder whole when the rebase ends, mark and all.
-const OWN_MARK: &str = "astrolabe-own";
+pub(super) const OWN_MARK: &str = "astrolabe-own";
 
 /// The sync record's entry for leftover hand-off files a sync couldn't commit.
 const HANDOFFS_FAILED: &str = "handoffs-left";
+
+/// What git said went wrong, without the warnings it can print first: status shows one line.
+fn trouble(said: &str) -> String {
+    let lines: Vec<&str> = (said.lines())
+        .filter(|l| !l.starts_with("warning:"))
+        .collect();
+    match lines.iter().all(|l| l.trim().is_empty()) {
+        true => said.to_owned(),
+        false => lines.join("\n"),
+    }
+}
 
 /// Whether the rebase in `dir`, found after this call's own rebase failed, is the one this
 /// call began. Never by git's message, which is in the user's language and quotes commit
@@ -49,7 +61,16 @@ impl Notes {
     /// A git call that may touch the network, stopped when its time is up (see `deadline`).
     fn git_timed(&self, args: &[&str]) -> Result<String, String> {
         let args: Vec<&std::ffi::OsStr> = args.iter().map(AsRef::as_ref).collect();
-        crate::worktree::git_as(crate::deadline::Git::Network, &self.root, &args)
+        let since = std::time::SystemTime::now();
+        crate::worktree::git_or(crate::deadline::Git::Network, &self.root, &args).map_err(
+            |failed| {
+                // Ended partway, it may have left a ref locked.
+                if failed.stopped {
+                    self.note_own_locks(since);
+                }
+                failed.why
+            },
+        )
     }
 
     pub(crate) fn has_remote(&self) -> bool {
@@ -118,6 +139,7 @@ impl Notes {
                 "this hook had no time left for a pull".to_owned(),
             ));
         }
+        self.clear_own_locks();
         if let Err(why) = self.git_timed(&["fetch", "--quiet"]) {
             self.record_sync("offline", &why);
             if why.contains("took over") {
@@ -157,10 +179,27 @@ impl Notes {
         {
             return self.settle(&before, &self.stashes());
         }
+        // The owner's own merge, still being resolved. Git won't rebase over it, and what
+        // follows a rebase would take the merged files for this program's leftovers.
+        if self.mid_merge() {
+            let why = "a merge is under way in the notes checkout, or files there are unmerged, so nothing was pulled; commit or end it and the next sync goes through".to_owned();
+            self.record_sync("offline", &why);
+            self.changed();
+            return Pull::Offline(why);
+        }
         // Another program's git holding the index stops the rebase before it starts, and
         // is no divergence: the next pull goes through.
         if self.index_held() {
             return Pull::Offline(super::INDEX_HELD.to_owned());
+        }
+        // Git dies partway on a file it can't replace, and nothing is lost by waiting.
+        if let Some(path) = self.held_in_the_way() {
+            let why = format!(
+                "another program has {path} open, so nothing was pulled; the next sync after it closes the file goes through"
+            );
+            self.record_sync("offline", &why);
+            self.changed();
+            return Pull::Offline(why);
         }
         // The backstop waits for a rebase and what follows it, after it answers.
         let _under_way = crate::deadline::under_way();
@@ -171,6 +210,8 @@ impl Notes {
             return Pull::Diverged(why);
         }
         let stashes_before = self.stashes();
+        // What already differed here, which no clean-up after this rebase may touch.
+        let edited = self.edited();
         // Records merge through the program's driver (see `merge`), so two machines' saves of
         // one record don't conflict on their stamp lines. Its config rides on this command
         // alone: a pull by hand merges as git always has.
@@ -193,6 +234,10 @@ impl Notes {
         // Never ended by a hook, which decided above whether there was time to start it.
         let rebased = crate::worktree::git_or(crate::deadline::Git::Notes, &self.root, &args);
         let code = rebased.as_ref().err().and_then(|failed| failed.code);
+        // Git names the stash it made on one stream and its trouble on the other.
+        let said = (rebased.as_ref().err())
+            .map(|failed| format!("{}\n{}", failed.out, failed.why))
+            .unwrap_or_default();
         match rebased.map_err(|failed| failed.why) {
             Ok(_) => self.settle(&before, &stashes_before),
             Err(why) if why.contains("no upstream") || why.contains("no tracking") => {
@@ -201,13 +246,16 @@ impl Notes {
             Err(why) => {
                 // Only this call's own rebase is put back: one it started, which then
                 // failed. Never one that was already there, which is why it failed.
-                let mut why = why;
+                let mut why = trouble(&why);
                 let dir = self.rebase_dir();
-                if matches!(dir, Ok(None)) && self.index_held() {
+                // Git got as far as changing files and then couldn't leave the branch.
+                let half_done = matches!(dir, Ok(None)) && said.contains("could not detach HEAD");
+                if matches!(dir, Ok(None)) && !half_done && self.index_held() {
                     return Pull::Offline(super::INDEX_HELD.to_owned());
                 }
                 if let Ok(Some(dir)) = dir
-                    && began_here(&dir, code, &before, &onto)
+                    && (began_here(&dir, code, &before, &onto)
+                        || super::unstick::died_here(&dir, &said))
                 {
                     // Marked as this program's first, inside git's own folder for it, so a
                     // rebase left standing is finished off by the next pull instead of
@@ -218,6 +266,12 @@ impl Notes {
                     if let Err(left) = self.abort_own_rebase() {
                         why = format!("{why}\n{left}");
                     }
+                }
+                if half_done
+                    && let Err(left) =
+                        self.undo_half_checkout(&before, &onto, &edited, &stashes_before)
+                {
+                    why = format!("{why}\n{left}");
                 }
                 self.record_sync("diverged", &why);
                 self.changed();
@@ -230,8 +284,10 @@ impl Notes {
     /// `--autostash` doesn't keep them, so one would stop every pull here: a hand-off file a
     /// save committed on the other machine can sit untracked here too, copied across or
     /// written again. One git would store exactly as the incoming file goes, since the pull
-    /// puts that content back, line endings as the notes check them out. Any other is named and nothing is pulled, because only the owner
-    /// can say which copy to keep.
+    /// puts that content back, line endings as the notes check them out. A hand-off file that
+    /// differs is set aside under another name, so both are kept. Any other is named and
+    /// nothing is pulled: a second copy of a record would read as another record, so only the
+    /// owner can say which to keep.
     fn clear_the_way(&self) -> Result<(), String> {
         let added = self.git(&[
             "diff",
@@ -282,6 +338,10 @@ impl Notes {
         if differ.is_empty() {
             return Ok(());
         }
+        if differ.iter().all(|p| p.starts_with(".handoffs/")) {
+            return self.set_aside(&differ);
+        }
+        differ.retain(|p| !p.starts_with(".handoffs/"));
         let mut named: Vec<String> = differ.iter().take(5).map(|p| p.to_string()).collect();
         if differ.len() > 5 {
             named.push(format!("{} more", differ.len() - 5));
@@ -329,10 +389,10 @@ impl Notes {
                 std::thread::sleep(std::time::Duration::from_millis(200 * attempt));
             }
             // Looked at again right before: the owner may have aborted and begun their own.
-            if !dir.join(OWN_MARK).exists() {
+            if self.own_rebase_dir().is_none() {
                 continue;
             }
-            if let Err(why) = self.git(&["rebase", "--abort"]) {
+            if let Err(why) = self.end_rebase(&dir) {
                 last = why;
             }
         }
@@ -349,18 +409,21 @@ impl Notes {
     /// The rebase folder, when the rebase in it is one this program started and marked.
     fn own_rebase_dir(&self) -> Option<std::path::PathBuf> {
         let dir = self.rebase_dir().ok()??;
-        dir.join(OWN_MARK).exists().then_some(dir)
+        (dir.join(OWN_MARK).exists() || self.own_leftover(&dir)).then_some(dir)
     }
 
     /// A rebase this program started and couldn't abort, still standing with its mark.
     /// Finished off before a pull; any other rebase is the owner's and is left alone.
     fn finish_own_rebase(&self) {
-        if self.sync_record().get(OWN_REBASE).is_none() {
-            return;
-        }
+        // Between dropping the rebase and putting its stash back, a hook mustn't exit.
+        let _under_way = crate::deadline::under_way();
+        self.finish_put_back();
+        // By the mark in git's folder, not the record: a full disk can lose the record.
         if self.own_rebase_dir().is_some() {
             let _ = self.abort_own_rebase();
-        } else if !matches!(self.rebase_dir(), Ok(Some(_))) {
+        } else if self.sync_record().get(OWN_REBASE).is_some()
+            && !matches!(self.rebase_dir(), Ok(Some(_)))
+        {
             self.clear_sync(OWN_REBASE);
         }
     }
@@ -390,7 +453,7 @@ impl Notes {
     }
 
     /// The stash entries, one `<id> <subject>` line each.
-    fn stashes(&self) -> Vec<String> {
+    pub(super) fn stashes(&self) -> Vec<String> {
         self.git(&["stash", "list", "--format=%H %gs"])
             .unwrap_or_default()
             .lines()
@@ -404,7 +467,7 @@ impl Notes {
     /// tree and the edits in the stash), or that still won't go back, is recorded by id with
     /// its files, one line per stash still there. Only a clash resets the tree to the pulled
     /// state, so no save commits a marker; a reset that fails is an error for that reason.
-    fn keep_stash(&self, before: &[String]) -> Result<(), String> {
+    pub(super) fn keep_stash(&self, before: &[String]) -> Result<(), String> {
         let unmerged = self
             .git(&["diff", "--name-only", "--diff-filter=U"])
             .unwrap_or_default();
@@ -605,7 +668,7 @@ impl Notes {
         })
     }
 
-    fn sync_record(&self) -> Value {
+    pub(super) fn sync_record(&self) -> Value {
         self.read_sync_record().unwrap_or_else(|_| json!({}))
     }
 
@@ -678,8 +741,12 @@ impl Notes {
     }
 
     pub(crate) fn record_sync(&self, what: &str, why: &str) {
+        self.set_sync(what, json!({"why": why, "at_ms": now_ms()}));
+    }
+
+    pub(super) fn set_sync(&self, what: &str, value: Value) {
         let mut record = self.sync_record();
-        record[what] = json!({"why": why, "at_ms": now_ms()});
+        record[what] = value;
         let _ = write_text(&self.state.join(SYNC), &record.to_string());
     }
 
@@ -797,6 +864,15 @@ impl Notes {
             let short: String = id.chars().take(7).collect();
             lines.push(format!(
                 "Hand edits in the notes checkout ({files}) didn't reapply after a pull and sit in stash {short}; `git stash apply {short}` there brings them back, and `git stash list` shows which entry to drop once they're in.",
+            ));
+        }
+        if let Some(aside) = record
+            .get(SET_ASIDE)
+            .filter(|a| a["at_ms"].as_i64().unwrap_or(0) + SET_ASIDE_SAID_MS > now_ms())
+        {
+            lines.push(format!(
+                "The other machine committed hand-off files of the same names as ones here, so this machine's copies were renamed to: {}.",
+                aside["why"].as_str().unwrap_or_default()
             ));
         }
         if let Some(h) = record.get(HANDOFFS_FAILED) {

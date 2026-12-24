@@ -168,6 +168,7 @@ mod process;
 pub(crate) use process::{detach, keep_stdio_here};
 mod storage;
 mod sync;
+mod unstick;
 pub use facts::RepoFacts;
 pub use handoffs::Handoffs;
 pub use journal::{JournalEntry, JournalLine, parse_journal, tidy_journal};
@@ -426,7 +427,7 @@ impl Notes {
         match self.unfit() {
             Ok(None) => {}
             Ok(Some(Unfit::MidRebase)) => {
-                return Err("the notes checkout is in the middle of a rebase; finish it there, or end it with `git rebase --abort`, first. Nothing was written".to_owned());
+                return Err("the notes checkout is in the middle of a rebase; finish it there, or end it with `git rebase --abort`, first. Nothing was written. If that abort changes nothing, `git rebase --quit` ends it and leaves hand edits in the stash".to_owned());
             }
             Ok(Some(Unfit::Detached)) => {
                 return Err("the notes checkout isn't on a branch (its HEAD is detached); check its branch out there first. Nothing was written".to_owned());
