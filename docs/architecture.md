@@ -12,6 +12,8 @@ The rules delivered with a binding depend on its role. An owner's effort gets ev
 
 Subagents receive the shell guard, but don't inherit the parent session's context or authority automatically, and can't bind to an effort. So each worker is a separate session, whose first command is `astrolabe activate --effort <number> --worker --model <model> --reasoning <effort>` to receive its effort's context, naming the model and effort it was launched on. A worker saves that effort's own record and nothing else; the dispatcher files efforts and writes the journal. Whoever sees an effort's finish line met marks it done, the worker included.
 
+A session started with `AGENT_READ_ONLY=1` in its environment may only read and answer, such as an unattended plan made from text somebody else wrote. It gets the shell guard and is told where the notes are. Its `astrolabe` commands are refused, and its other events do nothing, because a hook writes before anything else that refuses a command has its say.
+
 Effort involvement and authority are context supplied to agents. They aren't enforced permissions.
 
 ## Hooks and session binding

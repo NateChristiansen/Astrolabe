@@ -1002,3 +1002,68 @@ fn a_member_filed_for_another_repo_from_the_bound_initiative_keeps_the_binding()
         assert!(text.contains(line), "{line}\n{text}");
     }
 }
+
+/// A session started to read and answer only, from text its owner may not have written.
+#[test]
+fn a_read_only_session_writes_no_notes_and_keeps_the_guard() {
+    let world = World::new();
+    let mac = world.machine("mac");
+    let read_only = [("AGENT_READ_ONLY", "1")];
+    let head = || git(&mac.notes, &["rev-parse", "HEAD"]);
+    let status = || git(&mac.notes, &["status", "--porcelain"]);
+    let before = (head(), status());
+    mac.sync_requested();
+    for command in [
+        NEW,
+        "astrolabe journal \"Found it.\"",
+        "cd x && astrolabe journal \"Found it.\"",
+        "astrolabe initiative new --title \"x\" <<'ASTROLABE'\ny\nASTROLABE\n",
+        "astrolabe lesson close lessons/2026-01-01-x.md --as \"nothing\"",
+        "astrolabe notes sync",
+        "astrolabe activate --effort 1",
+        "~/.local/bin/astrolabe allow --once \"git push --force\"",
+        "astrolabe off",
+    ] {
+        let (out, ok) = mac.bash_env("p1", command, &read_only);
+        assert!(
+            !ok && out.contains("read and answer only"),
+            "{command}: {out}"
+        );
+    }
+    // Text that only names one isn't one, and the guard still judges the rest.
+    let ask = |command: &str| {
+        let input = json!({"session_id": "p1", "cwd": mac.demo, "tool_name": "Bash", "tool_input": {"command": command}});
+        let args = ["hook", "pre-command", "--if-active"];
+        mac.run_env(&mac.demo, &args, &input.to_string(), &read_only)
+            .0
+    };
+    assert_eq!(ask("grep -rn 'astrolabe journal' docs").trim(), "");
+    let denied = ask("pkill x");
+    assert!(
+        denied.contains("\"deny\"") && !denied.contains("read and answer only"),
+        "{denied}"
+    );
+    // The start says where the notes are and nothing about recording; the rest is silent.
+    let input = json!({"session_id": "p1", "cwd": mac.demo, "source": "startup", "tool_name": "Write", "tool_input": {"file_path": mac.demo.join("a")}, "last_assistant_message": "done"});
+    let event = |event: &str, env: &[(&str, &str)]| {
+        let args = ["hook", event, "--if-active"];
+        mac.run_env(&mac.demo, &args, &input.to_string(), env).0
+    };
+    let start = event("session-start", &read_only);
+    assert!(
+        start.contains("read and answer only")
+            && start.contains("knowledge/repos/demo.md")
+            && !start.contains("effort new"),
+        "{start}"
+    );
+    for quiet in ["prompt", "post-tool", "stop", "session-end"] {
+        assert_eq!(event(quiet, &read_only).trim(), "", "{quiet}");
+    }
+    assert_eq!((head(), status()), before);
+    assert!(!mac.sync_requested());
+    assert!(!mac.state().join("p1.json").exists());
+    // Off, an ordinary session is as it was.
+    assert!(event("session-start", &[("AGENT_READ_ONLY", "0")]).contains("effort new"));
+    assert!(mac.bash_env("s1", NEW, &[("AGENT_READ_ONLY", "")]).1);
+    assert_ne!(head(), before.0);
+}

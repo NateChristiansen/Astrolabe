@@ -1508,6 +1508,26 @@ pub(super) fn refused(effort: &str, why: &str, previous: Option<&SessionState>) 
     format!("Effort {effort} NOT loaded: {why}. {kept} {STILL_ON}")
 }
 
+/// What a session that may only read is told: where the notes are and what's in them, and
+/// none of the rules for recording, which it can't follow.
+pub(super) fn read_only(input: &serde_json::Value) -> Option<String> {
+    let cwd = input["cwd"].as_str().map(std::path::PathBuf::from);
+    let cwd = cwd.or_else(|| std::env::current_dir().ok())?;
+    let (registry, notes) = notes_and_repos().ok()?;
+    let page = common_dir(&cwd)
+        .and_then(|dir| repo_names(&notes, &registry, &cwd, &dir).ok())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|name| format!("knowledge/repos/{name}.md"))
+        .find(|page| notes.join(page).is_file())
+        .map(|page| format!(" This repo's own note is `{page}`."))
+        .unwrap_or_default();
+    Some(format!(
+        "The owner's notes are in {}, for you to read where they help: `efforts/` has one note per piece of work, `initiatives/` the larger ones, and `knowledge/` what's known about the owner, their machines and each repo.{page} This session was started to read and answer only, so don't run `astrolabe` commands or change the notes: nothing here is recorded, and what matters goes in your answer.",
+        notes.display()
+    ))
+}
+
 /// A fresh session while the machine is on: the effort if its repo has exactly one active,
 /// else the owner and voice notes and the guard, and why there's no effort.
 pub(super) fn fresh(cwd: &Path, provider: &str) -> String {
