@@ -1029,6 +1029,8 @@ fn a_read_only_session_writes_no_notes_and_keeps_the_guard() {
         let head = git(&mac.notes, &["rev-parse", "HEAD"]);
         (head, git(&mac.notes, &["status", "--porcelain"]))
     };
+    // The filing above asked for a sync, and a second ask would look the same.
+    mac.sync_requested();
     let before = (git_state(), files(&mac.state()));
     let hook = |event: &str, input: &Value, env: &[(&str, &str)]| {
         let args = ["hook", event, "--if-active"];
