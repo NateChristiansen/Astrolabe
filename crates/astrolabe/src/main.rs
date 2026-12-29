@@ -5,6 +5,10 @@ const USAGE: &str = "Usage: astrolabe <--version|install [--dir <folder>] [--for
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    // However the command got here: past the hook, or in an app that runs none.
+    if astrolabe::activate::read_only() && !matches!(words[..], ["hook", ..] | ["--version"]) {
+        fail(astrolabe::activate::READ_ONLY);
+    }
     // A person at their own terminal may be offered a newer build first; if they take it,
     // the updated program has already run this command.
     if let Some(code) = astrolabe::update::offer_before_command(&words) {

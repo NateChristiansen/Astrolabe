@@ -1008,62 +1008,98 @@ fn a_member_filed_for_another_repo_from_the_bound_initiative_keeps_the_binding()
 fn a_read_only_session_writes_no_notes_and_keeps_the_guard() {
     let world = World::new();
     let mac = world.machine("mac");
+    // One session already on an effort, and one that has nothing.
+    assert!(mac.bash("bound", NEW).1);
     let read_only = [("AGENT_READ_ONLY", "1")];
-    let head = || git(&mac.notes, &["rev-parse", "HEAD"]);
-    let status = || git(&mac.notes, &["status", "--porcelain"]);
-    let before = (head(), status());
-    mac.sync_requested();
-    for command in [
+    let files = |dir: &Path| {
+        let mut all = Vec::new();
+        let mut folders = vec![dir.to_owned()];
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(folder).unwrap().flatten() {
+                match entry.file_type().unwrap().is_dir() {
+                    true => folders.push(entry.path()),
+                    false => all.push((entry.path(), std::fs::read(entry.path()).unwrap())),
+                }
+            }
+        }
+        all.sort();
+        all
+    };
+    let git_state = || {
+        let head = git(&mac.notes, &["rev-parse", "HEAD"]);
+        (head, git(&mac.notes, &["status", "--porcelain"]))
+    };
+    let before = (git_state(), files(&mac.state()));
+    let hook = |event: &str, input: &Value, env: &[(&str, &str)]| {
+        let args = ["hook", event, "--if-active"];
+        let (out, ok) = mac.run_env(&mac.demo, &args, &input.to_string(), env);
+        assert!(ok, "{out}");
+        out.trim().to_owned()
+    };
+    let commands = [
         NEW,
         "astrolabe journal \"Found it.\"",
-        "cd x && astrolabe journal \"Found it.\"",
-        "astrolabe initiative new --title \"x\" <<'ASTROLABE'\ny\nASTROLABE\n",
+        "astrolabe effort save --status active <<'ASTROLABE'\nx\n\ny\n\nz\nASTROLABE\n",
         "astrolabe lesson close lessons/2026-01-01-x.md --as \"nothing\"",
         "astrolabe notes sync",
         "astrolabe activate --effort 1",
-        "~/.local/bin/astrolabe allow --once \"git push --force\"",
-        "astrolabe off",
+        "astrolabe activate --off",
+    ];
+    for session in ["free", "bound"] {
+        for extra in [
+            json!({"tool_name": "Bash"}),
+            json!({"tool_name": "PowerShell"}),
+            json!({"tool_name": "shell_command", "turn_id": "t1"}),
+            json!({"tool_name": "Bash", "agent_id": "a1"}),
+        ] {
+            let ask = |command: &str| {
+                let mut input = json!({"session_id": session, "cwd": mac.demo, "tool_use_id": "c", "tool_input": {"command": command}});
+                for (key, value) in extra.as_object().unwrap() {
+                    input[key] = value.clone();
+                }
+                hook("pre-command", &input, &read_only)
+            };
+            for command in commands {
+                assert_eq!(ask(command), "", "{session} {extra}: {command}");
+            }
+        }
+        let input = json!({"session_id": session, "cwd": mac.demo, "source": "startup", "tool_name": "Write", "tool_input": {"file_path": mac.demo.join("a")}, "last_assistant_message": "done"});
+        let start = hook("session-start", &input, &read_only);
+        assert!(
+            start.contains("read and answer only")
+                && start.contains("knowledge/repos/demo.md")
+                && !start.contains("effort new"),
+            "{start}"
+        );
+        for quiet in ["prompt", "post-tool", "stop", "session-end"] {
+            assert_eq!(hook(quiet, &input, &read_only), "", "{quiet}");
+        }
+    }
+    let start = json!({"session_id": "free", "cwd": mac.demo, "source": "startup"});
+    // The program refuses too, for a command no hook saw.
+    for args in [
+        &["notes", "sync"][..],
+        &["off"],
+        &["home"],
+        &["journal", "x"],
+        &["repo", "add", "x"],
     ] {
-        let (out, ok) = mac.bash_env("p1", command, &read_only);
+        let (out, ok) = mac.run_env(&mac.demo, args, "", &read_only);
         assert!(
             !ok && out.contains("read and answer only"),
-            "{command}: {out}"
+            "{args:?}: {out}"
         );
     }
-    // Text that only names one isn't one, and the guard still judges the rest.
-    let ask = |command: &str| {
-        let input = json!({"session_id": "p1", "cwd": mac.demo, "tool_name": "Bash", "tool_input": {"command": command}});
-        let args = ["hook", "pre-command", "--if-active"];
-        mac.run_env(&mac.demo, &args, &input.to_string(), &read_only)
-            .0
-    };
-    assert_eq!(ask("grep -rn 'astrolabe journal' docs").trim(), "");
-    let denied = ask("pkill x");
-    assert!(
-        denied.contains("\"deny\"") && !denied.contains("read and answer only"),
-        "{denied}"
-    );
-    // The start says where the notes are and nothing about recording; the rest is silent.
-    let input = json!({"session_id": "p1", "cwd": mac.demo, "source": "startup", "tool_name": "Write", "tool_input": {"file_path": mac.demo.join("a")}, "last_assistant_message": "done"});
-    let event = |event: &str, env: &[(&str, &str)]| {
-        let args = ["hook", event, "--if-active"];
-        mac.run_env(&mac.demo, &args, &input.to_string(), env).0
-    };
-    let start = event("session-start", &read_only);
-    assert!(
-        start.contains("read and answer only")
-            && start.contains("knowledge/repos/demo.md")
-            && !start.contains("effort new"),
-        "{start}"
-    );
-    for quiet in ["prompt", "post-tool", "stop", "session-end"] {
-        assert_eq!(event(quiet, &read_only).trim(), "", "{quiet}");
-    }
-    assert_eq!((head(), status()), before);
-    assert!(!mac.sync_requested());
-    assert!(!mac.state().join("p1.json").exists());
+    assert!(mac.run_env(&mac.demo, &["--version"], "", &read_only).1);
+    assert_eq!((git_state(), files(&mac.state())), before);
+    // The guard judges it as it does any session.
+    let input = json!({"session_id": "free", "cwd": mac.demo, "tool_name": "Bash", "tool_input": {"command": "pkill x"}});
+    let denied = hook("pre-command", &input, &read_only);
+    assert!(denied.contains("\"deny\""), "{denied}");
+    assert_eq!(denied, hook("pre-command", &input, &[]));
     // Off, an ordinary session is as it was.
-    assert!(event("session-start", &[("AGENT_READ_ONLY", "0")]).contains("effort new"));
+    let off = [("AGENT_READ_ONLY", "0")];
+    assert!(hook("session-start", &start, &off).contains("effort new"));
     assert!(mac.bash_env("s1", NEW, &[("AGENT_READ_ONLY", "")]).1);
-    assert_ne!(head(), before.0);
+    assert_ne!(git_state(), before.0);
 }

@@ -1508,9 +1508,8 @@ pub(super) fn refused(effort: &str, why: &str, previous: Option<&SessionState>) 
     format!("Effort {effort} NOT loaded: {why}. {kept} {STILL_ON}")
 }
 
-/// What a session that may only read is told: where the notes are and what's in them, and
-/// none of the rules for recording, which it can't follow.
-pub(super) fn read_only(input: &serde_json::Value) -> Option<String> {
+/// For a session that may only read: where the notes are and what's in them.
+pub(super) fn where_notes_are(input: &serde_json::Value) -> Option<String> {
     let cwd = input["cwd"].as_str().map(std::path::PathBuf::from);
     let cwd = cwd.or_else(|| std::env::current_dir().ok())?;
     let (registry, notes) = notes_and_repos().ok()?;
@@ -1523,7 +1522,7 @@ pub(super) fn read_only(input: &serde_json::Value) -> Option<String> {
         .map(|page| format!(" This repo's own note is `{page}`."))
         .unwrap_or_default();
     Some(format!(
-        "The owner's notes are in {}, for you to read where they help: `efforts/` has one note per piece of work, `initiatives/` the larger ones, and `knowledge/` what's known about the owner, their machines and each repo.{page} This session was started to read and answer only, so don't run `astrolabe` commands or change the notes: nothing here is recorded, and what matters goes in your answer.",
+        " The notes are in {}, for you to read where they help: `efforts/` has one note per piece of work, `initiatives/` the larger ones, and `knowledge/` what's known about the owner, their machines and each repo.{page}",
         notes.display()
     ))
 }

@@ -279,3 +279,20 @@ fn a_session_start_that_runs_out_of_time_blocks_nothing() {
     assert!(!state.contains("reload_failed"), "{state}");
     assert_eq!(f.hook(shell(&f, "echo hi")), None);
 }
+
+#[test]
+fn a_read_only_session_whose_start_runs_out_of_time_is_still_told_what_it_may_do() {
+    let f = Fixture::new();
+    let env = [
+        ("AGENT_READ_ONLY", "1"),
+        ("ASTROLABE_HOOK_BUDGET_MS", "1500"),
+        ("ASTROLABE_HOOK_TEST_STALL", "read:20000"),
+    ];
+    let input = json!({"session_id": "s1", "cwd": f.demo, "source": "startup"});
+    let (answer, _) = f.timed("session-start", &input, &env, Duration::from_secs(8));
+    let answer = answer.expect("told, not silence").to_string();
+    assert!(
+        answer.contains("read and answer only") && !answer.contains("activate --status"),
+        "{answer}"
+    );
+}

@@ -244,7 +244,10 @@ pub(crate) fn start(event: &str) {
             "session-start" => {
                 state.fallback = Some(json!({ "hookSpecificOutput": {
                     "hookEventName": "SessionStart",
-                    "additionalContext": START_OUT_OF_TIME,
+                    "additionalContext": match crate::activate::read_only() {
+                        true => crate::activate::READ_ONLY,
+                        false => START_OUT_OF_TIME,
+                    },
                 }}));
             }
             // The other events have nothing to deny: late, they say nothing.

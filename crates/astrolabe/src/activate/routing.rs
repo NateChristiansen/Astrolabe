@@ -470,21 +470,12 @@ pub(super) fn tool_named_in(bytes: &[u8]) -> Option<String> {
 /// made from text somebody else wrote.
 pub const READ_ONLY_VAR: &str = "AGENT_READ_ONLY";
 
-const READ_ONLY: &str = "This session was started to read and answer only (AGENT_READ_ONLY), so Astrolabe records nothing for it. Leave the notes as they are and put what matters in your answer.";
+/// What such a session is told at its start, and by any of this program's commands.
+pub const READ_ONLY: &str = "This session was started to read and answer only (AGENT_READ_ONLY), so Astrolabe saves nothing for it. Leave the owner's notes as they are, don't run `astrolabe` commands, and put what matters in your answer.";
 
 /// Anything but empty or `0` counts, so a launcher that writes `true` isn't ignored.
-fn read_only() -> bool {
+pub fn read_only() -> bool {
     std::env::var_os(READ_ONLY_VAR).is_some_and(|v| !v.is_empty() && v != "0")
-}
-
-/// Whether a shell command runs this program anywhere in it.
-fn own_command(input: &Value) -> bool {
-    !crate::guard::not_a_shell(input["tool_name"].as_str().unwrap_or_default())
-        && crate::guard::command_field(&input["tool_input"]).is_some_and(|command| {
-            crate::effort::command::simple_commands(&crate::guard::command_text(command))
-                .iter()
-                .any(|words| crate::effort::command::astrolabe_args(words).is_some())
-        })
 }
 
 /// `astrolabe hook <event> --if-active`. Silent in a session that's off, except for its own
@@ -520,7 +511,10 @@ fn answer(event: &str) {
     let read_only = read_only();
     match event {
         "session-start" if read_only => {
-            if !child && let Some(text) = super::context::read_only(&input) {
+            if !child {
+                let text = std::panic::catch_unwind(|| super::context::where_notes_are(&input));
+                let text = text.ok().flatten().unwrap_or_default();
+                let text = format!("{READ_ONLY}{text}");
                 hook::say(&json!({"hookSpecificOutput": {
                     "hookEventName": "SessionStart", "additionalContext": text,
                 }}));
@@ -550,13 +544,10 @@ fn answer(event: &str) {
                     "Astrolabe couldn't read what the app sent its hook ({what}), so it can't tell which session this is or check the command, and it blocks the command rather than let it run unguarded. If this keeps happening, the app's hook input has changed or the plugin is broken; the owner can run `astrolabe off` in a terminal to stop Astrolabe on this machine until it's fixed."
                 )));
             }
-            // The guard alone: a command of this program's would do its write here, in the
-            // hook, before anything else that refuses the command has its say.
+            // The guard alone: this program's commands do their write here, in the hook,
+            // before anything else that refuses the command has its say.
             if read_only {
-                return match own_command(&input) {
-                    true => hook::say(&hook::deny(READ_ONLY)),
-                    false => hook::guard(&bytes, state_dir().as_deref()),
-                };
+                return hook::guard(&bytes, state_dir().as_deref());
             }
             let answer = std::panic::catch_unwind(|| switch_command(&input, session, child));
             if let Ok(Some(answer)) = answer {
